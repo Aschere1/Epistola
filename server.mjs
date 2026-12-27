@@ -21,10 +21,10 @@ async function hashPassword(pass, salt) {
 function newPassword(value) {
   check(
     typeof value === "string" &&
-      [...value].length >= 12 &&
+      [...value].length >= 8 &&
       value.length <= 256 &&
       !!value.trim(),
-    "密码至少需要 12 个字符",
+    "密码至少需要 8 个字符",
   );
   return value;
 }

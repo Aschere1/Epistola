@@ -34,21 +34,44 @@ try {
   };
   await p.goto("http://127.0.0.1:45180");
   await p.getByText("有一封新来信").waitFor();
+  assert(
+    await p.locator('link[rel="manifest"]').getAttribute("href"),
+    "manifest link",
+  );
   await shot("mobile");
   await p.setViewportSize({ width: 1366, height: 900 });
   await shot("home");
   await click("拆阅来信");
+  await p.getByRole("button", { name: "拆开信封", exact: true }).waitFor();
+  await shot("sealed");
+  await click("拆开信封");
+  await p.waitForTimeout(520);
+  await p.screenshot({ path: "output/playwright/unseal-mid.png" });
+  await p.getByRole("button", { name: "盖回执", exact: true }).waitFor();
   await click("盖回执");
   await click("寄出回执");
   await p.locator(".seal").waitFor();
+  await click("收摘录");
+  await p.getByLabel("摘录内容").fill("把那一刻的湖水寄给你。");
+  await p.getByLabel("摘录随记").fill("很温柔的结尾");
+  await click("保存摘录");
+  await p.getByText("已收入摘录本").waitFor();
+  await click("重看信封");
+  await p.getByRole("button", { name: "拆开信封", exact: true }).waitFor();
+  await click("拆开信封");
+  await p.getByRole("button", { name: "写回信", exact: true }).waitFor();
   await click("写回信");
   await p.getByLabel("信件正文").fill("这是一段测试回信。\n\n今天天气很好。");
   await p.locator(".stationery").getByLabel("山茶", { exact: true }).click();
+  await p.getByLabel("添加信内插图").setInputFiles("public/letter.webp");
+  await p.getByLabel("第 1 张插图附言").fill("湖边黄昏");
 
   await click("松间");
-  await p.getByLabel("随信音乐").selectOption("meadow");
+  await p.getByRole("button", { name: "新月星辉" }).click();
+  await p.getByLabel("随信音乐").selectOption("rain");
   await p.reload();
   assert((await p.getByLabel("信件正文").inputValue()).includes("测试回信"));
+  assert.equal(await p.getByLabel("第 1 张插图附言").inputValue(), "湖边黄昏");
   await shot("editor");
   await p.setViewportSize({ width: 360, height: 800 });
   await p.context().setOffline(true);
@@ -70,8 +93,15 @@ try {
   await p.locator(".notice").first().waitFor();
   await shot("notices");
   await p.locator(".notice").first().click();
+  await p.getByRole("button", { name: "拆开信封", exact: true }).waitFor();
+  await click("拆开信封");
   await p.getByText("合成信件 · 离线续写").waitFor();
   await p.locator(".paper.page-lake").waitFor();
+  await p.locator('.printCard img[src^="/api/photo/"]').waitFor();
+  await p.getByText("湖边黄昏").waitFor();
+  await p.locator(".printTrigger").first().click();
+  await p.locator(".lightbox img").waitFor();
+  await p.getByLabel("关闭大图").click();
   await p.waitForFunction(
     () => document.querySelector("audio")?.currentTime > 0,
   );
@@ -86,6 +116,10 @@ try {
   await shot("night");
   await click("切换夜间阅读");
   await shot("read");
+  await p.getByText("回信匣").click();
+  await p.getByRole("link", { name: /书信册/ }).click();
+  await p.getByText("往来书信集").waitFor();
+  await shot("book");
   await p.getByText("回信匣").click();
   await click("收藏");
   await p.getByLabel("搜索信件").fill("离线续写");
@@ -165,6 +199,13 @@ try {
   });
   await click("演示 · 切换为林川");
   await p.getByText("演示 · 切换为远舟").waitFor();
+  await p.getByRole("link", { name: "信匣" }).click();
+  await p.getByRole("link", { name: /摘录本/ }).click();
+  await p.getByText("把那一刻的湖水寄给你。").waitFor();
+  await shot("excerpts");
+  await p.getByRole("button", { name: /回到原信/ }).click();
+  await p.locator("mark.excerptMark").waitFor();
+  await p.getByRole("link", { name: "书桌" }).click();
   await p.locator("a.friend").click();
   await p.getByText("冬夜游记").waitFor();
   assert.deepEqual(errors, []);

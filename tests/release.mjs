@@ -68,6 +68,8 @@ try {
   await a.getByText("龙藏手书").click();
   await a.getByLabel("随信音乐").selectOption("porch");
   await a.getByLabel("信件正文").fill("发行包验证");
+  await a.getByLabel("添加信内插图").setInputFiles("public/letter.webp");
+  await a.getByLabel("第 1 张插图附言").fill("雪后小径");
   await a.getByText("已同步到云端").waitFor();
   const phone = await browser.newPage({
     viewport: { width: 390, height: 844 },
@@ -94,8 +96,29 @@ try {
     .waitFor({ state: "attached" });
   await b.reload();
   await b.getByText("拆阅来信").click();
+  await b.getByRole("button", { name: "拆开信封", exact: true }).waitFor();
+  // Before unsealing, sender should still see 已送达
+  await phone.reload();
+  await phone
+    .locator(".status")
+    .filter({ hasText: "已送达" })
+    .waitFor({ state: "attached" });
+  await b.getByRole("button", { name: "拆开信封", exact: true }).click();
   await b.getByText("从手机续写的信").waitFor();
   await b.locator(".specimen.hand-pen").waitFor();
+  await b.locator('.printCard img[src^="/api/photo/"]').waitFor();
+  await b.getByText("雪后小径").waitFor();
+  await b.waitForFunction(
+    () => document.querySelector("audio")?.currentTime > 0,
+  );
+  await b.locator("audio").evaluate((a) => {
+    a.currentTime = a.duration - 0.5;
+  });
+  await b.waitForFunction(() => {
+    const a = document.querySelector("audio");
+    return a.loop && !a.paused && a.currentTime > 0 && a.currentTime < 3;
+  });
+  console.log("暮色小径：到达结尾后自动回到开头继续播放");
   await b.evaluate(() => document.fonts.ready);
   await b.waitForTimeout(800);
   await b.screenshot({

@@ -90,6 +90,12 @@ test("双账户、投递隔离、通知重试与备份恢复", async (t) => {
     403,
   );
   assert.equal((await call("state")).letters, undefined);
+  const manifestRes = await fetch(origin + "/manifest.webmanifest");
+  assert.equal(manifestRes.status, 200);
+  assert.match(manifestRes.headers.get("content-type") || "", /manifest\+json/);
+  const swRes = await fetch(origin + "/sw.js");
+  assert.equal(swRes.status, 200);
+  assert.match(swRes.headers.get("content-type") || "", /javascript/);
 
   const alpha = { login: "TesterA", password: "a-very-long-test-password" },
     beta = { login: "testerB", password: "pass1234" };
@@ -106,6 +112,18 @@ test("双账户、投递隔离、通知重试与备份恢复", async (t) => {
     remember: true,
   });
   assert.equal((await call("state", undefined, second)).user.id, 1);
+
+  // Verify ETag 304 caching on /api/state
+  const etagRes1 = await fetch(origin + "/api/state", {
+    headers: { cookie: A },
+  });
+  assert.equal(etagRes1.status, 200);
+  const etag1 = etagRes1.headers.get("etag");
+  assert(etag1 && etag1.startsWith('W/"'));
+  const etagRes2 = await fetch(origin + "/api/state", {
+    headers: { cookie: A, "If-None-Match": etag1 },
+  });
+  assert.equal(etagRes2.status, 304);
 
   const state = async (c) => (await call("state", undefined, c)).letters;
   const profile = {
@@ -127,6 +145,12 @@ test("双账户、投递隔离、通知重试与备份恢复", async (t) => {
   assert.equal(friend.login, undefined);
   await call("profile", profile, A);
   assert.equal((await call("state", undefined, B)).friend.online, null);
+  const fakeJpeg =
+    "data:image/jpeg;base64," +
+    Buffer.from([
+      0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01,
+      0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0xff, 0xd9,
+    ]).toString("base64");
   const id = crypto.randomUUID(),
     letter = {
       id,
@@ -135,7 +159,25 @@ test("双账户、投递隔离、通知重试与备份恢复", async (t) => {
       parent: "",
       pen: "羽",
       stamp: 1,
+      wax: "moon",
+      music: "rain",
+      photos: [{ data: fakeJpeg, caption: "黄昏河岸" }],
     };
+  await call(
+    "send",
+    {
+      ...letter,
+      id: crypto.randomUUID(),
+      photos: [
+        {
+          data: "data:image/jpeg;base64,bm90YWpwZWdmaWxlMTIzNDU2",
+          caption: "bad",
+        },
+      ],
+    },
+    A,
+    400,
+  );
   await call("settings", { name: "月", notify: "mail" }, B);
   const value = { ...letter, created: Date.now() };
   await call("draft", { id, value, revision: 0 }, A);
@@ -155,8 +197,26 @@ test("双账户、投递隔离、通知重试与备份恢复", async (t) => {
   await call("send", letter, A);
   assert.equal((await drafts(A))[0].value, null);
   await call("draft", { id, value, revision: 1 }, A, 409);
-  assert.equal((await state(A))[0].seen, 0);
+  const sentLetters = await state(A);
+  assert.equal(sentLetters[0].seen, 0);
+  assert.equal(sentLetters[0].wax, "moon");
+  assert.equal(sentLetters[0].music, "rain");
+  assert.equal(sentLetters[0].photos.length, 1);
+  assert.equal(sentLetters[0].photos[0].caption, "黄昏河岸");
+  const photoId = sentLetters[0].photos[0].id;
+  assert.equal((await fetch(origin + "/api/photo/" + photoId)).status, 401);
+  const photoRes = await fetch(origin + "/api/photo/" + photoId, {
+    headers: { cookie: B },
+  });
+  assert.equal(photoRes.status, 200);
+  assert.equal(photoRes.headers.get("content-type"), "image/jpeg");
   await call("send", letter, A);
+  await call(
+    "send",
+    { ...letter, photos: [{ data: fakeJpeg, caption: "改了附言" }] },
+    A,
+    409,
+  );
   await call("send", { ...letter, body: "变更" }, A, 409);
   assert.equal((await state(B)).length, 1);
   assert.equal((await state(B))[0].seen, 0);
@@ -186,8 +246,162 @@ test("双账户、投递隔离、通知重试与备份恢复", async (t) => {
   );
   await call("send", { ...letter, id: crypto.randomUUID(), parent: id }, B);
   assert.equal((await state(A))[0].parent, id);
+
+  // Excerpts privacy & CRUD
+  const exRes = await call(
+    "excerpt",
+    { lid: id, quote: "<script>模拟</script>", note: "喜欢的句子" },
+    B,
+  );
+  assert(exRes.id);
+  assert.equal((await call("state", undefined, B)).excerpts.length, 1);
+  assert.equal((await call("state", undefined, A)).excerpts.length, 0);
+  await call("excerpt-delete", { id: exRes.id }, A);
+  assert.equal((await call("state", undefined, B)).excerpts.length, 1);
+  await call("excerpt-delete", { id: exRes.id }, B);
+  assert.equal((await call("state", undefined, B)).excerpts.length, 0);
+
+  // Scheduled delivery isolation, cancellation, and timed release
+  const schedCancelId = crypto.randomUUID();
+  await call(
+    "send",
+    {
+      ...letter,
+      id: schedCancelId,
+      revision: undefined,
+      title: "可取消时光信",
+      deliverAt: Date.now() + 60000,
+    },
+    A,
+  );
+  assert(
+    (await state(A)).some((x) => x.id === schedCancelId && x.pendingDelivery),
+  );
+  assert(!(await state(B)).some((x) => x.id === schedCancelId));
+  await call("cancel-schedule", { id: schedCancelId }, B, 404);
+  await call("cancel-schedule", { id: schedCancelId }, A);
+  assert(!(await state(A)).some((x) => x.id === schedCancelId));
+
+  const schedId = crypto.randomUUID();
+  await call(
+    "send",
+    {
+      ...letter,
+      id: schedId,
+      revision: undefined,
+      title: "未来寄达",
+      deliverAt: Date.now() + 200,
+    },
+    A,
+  );
+  const schedPhotoId = (await state(A)).find((x) => x.id === schedId).photos[0]
+    .id;
+  assert(!(await state(B)).some((x) => x.id === schedId));
+  assert.equal(
+    (await fetch(origin + "/api/letter/" + schedId, { headers: { cookie: B } }))
+      .status,
+    404,
+  );
+  assert.equal(
+    (
+      await fetch(origin + "/api/photo/" + schedPhotoId, {
+        headers: { cookie: B },
+      })
+    ).status,
+    404,
+  );
+  await wait(240);
+  assert((await state(B)).some((x) => x.id === schedId && !x.pendingDelivery));
+  assert.equal(
+    (
+      await fetch(origin + "/api/photo/" + schedPhotoId, {
+        headers: { cookie: B },
+      })
+    ).status,
+    200,
+  );
+  await call("cancel-schedule", { id: schedId }, A, 409);
+
   process.env.DATA_DIR = dir;
   db = openDB();
+  // Lazy body loading when > 15 letters exist
+  for (let i = 0; i < 16; i++) {
+    db.prepare("insert into letters values(?,?,?,?,?,?,?,?,?,?)").run(
+      "old-" + i,
+      1,
+      "旧信 " + i,
+      "远年旧信正文关键词-" + i,
+      "羽",
+      0,
+      "",
+      Date.now() - (i + 20) * 86400000,
+      "",
+      2,
+    );
+  }
+  const paged = await state(A);
+  const oldest = paged.find((x) => x.id === "old-15");
+  assert.equal(oldest.bodyLoaded, false);
+  assert.equal(oldest.body, "");
+  assert(oldest.snippet.includes("远年旧信"));
+  const singleRes = await fetch(origin + "/api/letter/old-15", {
+    headers: { cookie: A },
+  }).then((r) => r.json());
+  assert.equal(singleRes.letter.body, "远年旧信正文关键词-15");
+  const searchRes = await fetch(
+    origin + "/api/letters?q=" + encodeURIComponent("关键词-15"),
+    { headers: { cookie: A } },
+  ).then((r) => r.json());
+  assert.equal(searchRes.letters.length, 1);
+  assert.equal(searchRes.letters[0].id, "old-15");
+  db.prepare("delete from letters where id like 'old-%'").run();
+  db.prepare("delete from letters where id=?").run(schedId);
+  db.prepare("delete from schedules where lid=?").run(schedId);
+  db.prepare("delete from photos where lid=?").run(schedId);
+  db.prepare("delete from notices where lid=?").run(schedId);
+  db.prepare("delete from jobs where uid=2").run();
+  // Restore clean job queue for downstream tick assertion
+  db.prepare("insert into jobs(uid,kind,due) values(2,'letter',?)").run(
+    Date.now() - 1000,
+  );
+  const sample = { id: "sample-fixture" };
+  db.prepare(
+    "insert into samples(uid,id,title,body,created) values(1,?,'test','test',?)",
+  ).run(sample.id, Date.now());
+  db.prepare(
+    "insert into photos(id,lid,idx,mime,data,caption) values('sample-photo-fix',?,0,'image/jpeg',?,'试投图')",
+  ).run(
+    sample.id,
+    Buffer.from([
+      0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01,
+      0x01, 0x00, 0x00, 0x01, 0xff, 0xd9,
+    ]),
+  );
+  assert.equal((await state(A))[0].seen, 0);
+  assert.equal((await state(A))[0].photos.length, 1);
+  assert.equal(
+    (
+      await fetch(origin + "/api/photo/sample-photo-fix", {
+        headers: { cookie: A },
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (
+      await fetch(origin + "/api/photo/sample-photo-fix", {
+        headers: { cookie: B },
+      })
+    ).status,
+    404,
+  );
+  assert(!(await state(B)).some((x) => x.id === sample.id));
+  await call("open", sample, B, 404);
+  await call("receipt", { ...sample, text: "test" }, A, 403);
+  await call("open", sample, A);
+  assert.equal((await state(A))[0].seen, 1);
+  db.prepare("delete from photos where lid=?").run(sample.id);
+  db.prepare("delete from samples where id=?").run(sample.id);
   await wait(110);
   let sent = [];
   await tick(db, async (...args) => {

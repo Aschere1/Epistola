@@ -67,7 +67,37 @@ export async function deliver(channel, uid, kind) {
     });
   } else throw Error("未配置");
 }
+export function releaseScheduled(db) {
+  const now = Date.now();
+  for (const s of db
+    .prepare(
+      "select sc.lid, sc.deliver_at, l.author from schedules sc join letters l on l.id=sc.lid where sc.delivered=0 and sc.deliver_at<=?",
+    )
+    .all(now)) {
+    db.exec("begin immediate");
+    try {
+      if (
+        db
+          .prepare(
+            "update schedules set delivered=1 where lid=? and delivered=0",
+          )
+          .run(s.lid).changes
+      ) {
+        db.prepare("update letters set created=? where id=?").run(
+          s.deliver_at,
+          s.lid,
+        );
+        enqueue(db, 3 - s.author, "letter", s.lid);
+      }
+      db.exec("commit");
+    } catch (e) {
+      db.exec("rollback");
+      throw e;
+    }
+  }
+}
 export async function tick(db, send = deliver) {
+  releaseScheduled(db);
   for (const m of db
     .prepare("select * from marks where alarm>0 and alarm<=?")
     .all(Date.now())) {

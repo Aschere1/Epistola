@@ -9,7 +9,13 @@ export function channels(uid) {
       : []),
   ];
 }
-export function enqueue(db, uid, kind) {
+export function enqueue(db, uid, kind, lid) {
+  db.prepare("insert into notices(uid,lid,kind,created) values(?,?,?,?)").run(
+    uid,
+    lid,
+    kind,
+    Date.now(),
+  );
   const u = db.prepare("select * from users where id=?").get(uid);
   if (u.notify !== "off" && (kind !== "receipt" || u.receipts))
     db.prepare("insert into jobs(uid,kind,due)values(?,?,?)").run(
@@ -74,7 +80,7 @@ export async function tick(db, send = deliver) {
           )
           .run(m.uid, m.lid, m.alarm).changes
       )
-        enqueue(db, m.uid, "bookmark");
+        enqueue(db, m.uid, "bookmark", m.lid);
       db.exec("commit");
     } catch (e) {
       db.exec("rollback");

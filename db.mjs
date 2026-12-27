@@ -15,6 +15,8 @@ create table if not exists passwords(uid integer primary key,login text unique n
 create table if not exists sessions(token text primary key,uid int,expires int);
 create table if not exists letters(id text primary key,author int,title text,body text,pen text,stamp int,parent text,created int,receipt text,opened int);
 create table if not exists marks(uid int,lid text,star int default 0,alarm int default 0,primary key(uid,lid));
+create table if not exists notices(seq integer primary key autoincrement,uid integer not null,lid text not null,kind text not null,created integer not null);
+create index if not exists notice_user on notices(uid,seq);
 create table if not exists jobs(id integer primary key,uid int,kind text,attempts int default 0,due int);
 `);
   if (demo && !db.prepare("select * from users").get()) {

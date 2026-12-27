@@ -265,13 +265,28 @@ const server = http.createServer(async (req, res) => {
         partner: get("select name from users where id=?", other).name,
         letters,
         channels: available,
+        notices: db
+          .prepare(
+            "select seq,lid,kind,created from notices where uid=? order by seq desc",
+          )
+          .all(uid),
         failed: get(
           "select count(*) n from jobs where uid=? and attempts>=5",
           uid,
         ).n,
       });
     }
-    if (path === "/api/password") {
+    if (path === "/api/dismiss") {
+      check(Number.isSafeInteger(p.through));
+      if (p.lid)
+        run(
+          "delete from notices where uid=? and lid=? and seq<=?",
+          uid,
+          str(p.lid, 64, true),
+          p.through,
+        );
+      else run("delete from notices where uid=? and seq<=?", uid, p.through);
+    } else if (path === "/api/password") {
       throttle();
       const row = get("select * from passwords where uid=?", uid);
       check(!demo && row, "请先绑定账号", 403);
@@ -376,7 +391,7 @@ const server = http.createServer(async (req, res) => {
             "",
             0,
           );
-          enqueue(db, other, "letter");
+          enqueue(db, other, "letter", id);
           return;
         }
         check(l, "信件不存在", 404);
@@ -389,7 +404,7 @@ const server = http.createServer(async (req, res) => {
               str(p.text, 40, true),
               id,
             );
-            enqueue(db, other, "receipt");
+            enqueue(db, other, "receipt", id);
           }
         } else if (path === "/api/mark") {
           run("insert or ignore into marks(uid,lid) values(?,?)", uid, id);
@@ -401,6 +416,11 @@ const server = http.createServer(async (req, res) => {
               id,
             );
           if (p.alarm !== undefined) {
+            run(
+              "delete from notices where uid=? and lid=? and kind='bookmark'",
+              uid,
+              id,
+            );
             check(
               p.alarm === 0 ||
                 (Number.isSafeInteger(p.alarm) &&
@@ -427,7 +447,7 @@ const server = http.createServer(async (req, res) => {
 server.listen(port, "127.0.0.1", () =>
   console.log("Epistola", demo ? "DEMO" : "PRIVATE", origin),
 );
-if (!demo) {
+{
   let busy = false;
   setInterval(async () => {
     if (busy) return;

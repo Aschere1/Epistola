@@ -11,6 +11,7 @@ export function openDB(demo = false) {
   );
   db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
 create table if not exists users(id integer primary key check(id in(1,2)),secret text unique,name text,notify text default 'off',receipts integer default 0);
+create table if not exists passwords(uid integer primary key,login text unique not null,salt text not null,verifier text not null);
 create table if not exists sessions(token text primary key,uid int,expires int);
 create table if not exists letters(id text primary key,author int,title text,body text,pen text,stamp int,parent text,created int,receipt text,opened int);
 create table if not exists marks(uid int,lid text,star int default 0,alarm int default 0,primary key(uid,lid));

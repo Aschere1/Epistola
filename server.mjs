@@ -1,3 +1,43 @@
+import { scrypt, timingSafeEqual } from "node:crypto";
+import { promisify } from "node:util";
+const derive = promisify(scrypt);
+let pending = 0;
+const dummySalt = key();
+async function hashPassword(pass, salt) {
+  check(typeof pass === "string" && pass.length <= 256, "密码格式不正确");
+  check(pending < 2, "登录繁忙，请稍后再试", 429);
+  pending++;
+  try {
+    return await derive(pass, salt, 32, {
+      N: 131072,
+      r: 8,
+      p: 1,
+      maxmem: 160 * 1024 * 1024,
+    });
+  } finally {
+    pending--;
+  }
+}
+function newPassword(value) {
+  check(
+    typeof value === "string" &&
+      [...value].length >= 12 &&
+      value.length <= 256 &&
+      !!value.trim(),
+    "密码至少需要 12 个字符",
+  );
+  return value;
+}
+function throttle() {
+  failed = failed.filter((t) => t > Date.now() - 60000);
+  check(failed.length < 15, "请稍后再试", 429);
+}
+function verify(ok) {
+  if (!ok) {
+    failed.push(Date.now());
+    check(false, "账号、密码或邀请码不正确", 403);
+  }
+}
 import http from "node:http";
 import { readFileSync, readdirSync } from "node:fs";
 import { key, digest, openDB, atomic } from "./db.mjs";
@@ -115,24 +155,74 @@ const server = http.createServer(async (req, res) => {
         cookie +
           "=" +
           t +
-          "; Path=/; SameSite=Lax; HttpOnly; Max-Age=" +
-          max +
+          "; Path=/; SameSite=Lax; HttpOnly" +
+          (max === null ? "" : "; Max-Age=" + max) +
           (origin.startsWith("https:") ? "; Secure" : ""),
       );
-    if (path === "/api/login") {
-      failed = failed.filter((t) => t > Date.now() - 60000);
-      check(failed.length < 15, "请稍后再试", 429);
-      const user = demo
-        ? [1, 2].includes(p.uid) && { id: p.uid }
-        : get(
-            "select id from users where secret=?",
-            digest(str(p.secret, 100, true)),
+
+    if (path === "/api/login" || path === "/api/claim") {
+      throttle();
+      let account;
+      if (demo) {
+        verify(path === "/api/login" && [1, 2].includes(p.uid));
+        account = p.uid;
+      } else {
+        const login = str(p.login ?? "", 80)
+          .normalize("NFKC")
+          .toLowerCase();
+        if (path === "/api/claim") {
+          const invite = digest(str(p.secret, 100, true));
+          const row = get("select id from users where secret=?", invite);
+          verify(row);
+          check(
+            /^[\p{L}\p{N}_.@+\-]{2,80}$/u.test(login),
+            "账号请用 2 至 80 个字母、汉字、数字或邮箱常用符号",
           );
-      if (!user) {
-        failed.push(Date.now());
-        check(false, "登录密钥无效", 403);
+          const salt = key(),
+            verifier = (
+              await hashPassword(newPassword(p.password), salt)
+            ).toString("hex");
+          account = row.id;
+          atomic(db, () => {
+            check(
+              !get("select uid from passwords where login=?", login),
+              "账号已使用，请换一个",
+              409,
+            );
+            verify(
+              run(
+                "update users set secret=null where id=? and secret=?",
+                account,
+                invite,
+              ).changes === 1,
+            );
+            run(
+              "insert into passwords values(?,?,?,?)",
+              account,
+              login,
+              salt,
+              verifier,
+            );
+            run("delete from sessions where uid=?", account);
+          });
+        } else {
+          verify(!!login && typeof p.password === "string");
+          const row = get("select * from passwords where login=?", login);
+          const hash = await hashPassword(p.password, row?.salt || dummySalt);
+          verify(
+            row &&
+              timingSafeEqual(hash, Buffer.from(row.verifier, "hex")) &&
+              get(
+                "select uid from passwords where uid=? and verifier=?",
+                row.uid,
+                row.verifier,
+              ),
+          );
+          account = row.uid;
+        }
       }
-      const t = key();
+      const t = key(),
+        seconds = p.remember === true ? 90 * 86400 : 12 * 3600;
       run(
         "delete from sessions where token=? or expires<=?",
         session,
@@ -141,10 +231,10 @@ const server = http.createServer(async (req, res) => {
       run(
         "insert into sessions values(?,?,?)",
         digest(t),
-        user.id,
-        Date.now() + 30 * 86400000,
+        account,
+        Date.now() + seconds * 1000,
       );
-      set(t, 2592000);
+      set(t, p.remember === true ? seconds : null);
       return json({});
     }
     const uid = get(
@@ -156,7 +246,10 @@ const server = http.createServer(async (req, res) => {
     check(uid, "请重新登录", 401);
     if (post && p.actor !== undefined)
       check(p.actor === uid, "账户已切换，请刷新后再试", 409);
-    const u = get("select id,name,notify,receipts from users where id=?", uid);
+    const u = get(
+      "select id,name,notify,receipts,(select login from passwords where uid=users.id) as login from users where id=?",
+      uid,
+    );
     const other = 3 - uid;
     const available = demo ? ["off"] : channels(uid);
     if (path === "/api/state") {
@@ -178,7 +271,42 @@ const server = http.createServer(async (req, res) => {
         ).n,
       });
     }
-    if (path === "/api/logout") {
+    if (path === "/api/password") {
+      throttle();
+      const row = get("select * from passwords where uid=?", uid);
+      check(!demo && row, "请先绑定账号", 403);
+      verify(
+        timingSafeEqual(
+          await hashPassword(p.current, row.salt),
+          Buffer.from(row.verifier, "hex"),
+        ),
+      );
+      const salt = key(),
+        verifier = (await hashPassword(newPassword(p.password), salt)).toString(
+          "hex",
+        );
+      atomic(db, () => {
+        verify(
+          get(
+            "select uid from sessions where token=? and uid=? and expires>?",
+            session,
+            uid,
+            Date.now(),
+          ),
+        );
+        verify(
+          run(
+            "update passwords set salt=?, verifier=? where uid=? and verifier=?",
+            salt,
+            verifier,
+            uid,
+            row.verifier,
+          ).changes === 1,
+        );
+        run("delete from sessions where uid=?", uid);
+      });
+      set("", 0);
+    } else if (path === "/api/logout") {
       run(
         p.all
           ? "delete from sessions where uid=?"

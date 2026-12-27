@@ -12,6 +12,7 @@ for (const id of [1, 2]) {
     continue;
   let secret = key();
   atomic(db, () => {
+    db.prepare("delete from passwords where uid=?").run(id);
     db.prepare(
       "insert into users(id,secret,name) values(?,?,?) on conflict(id) do update set secret=excluded.secret",
     ).run(id, digest(secret), id === 1 ? "青禾" : "南风");
@@ -20,7 +21,7 @@ for (const id of [1, 2]) {
   console.log(
     "账户",
     id,
-    "私人登录密钥（仅显示一次，请保存在密码管理器）",
+    "一次性邀请码（仅显示一次，请保存在密码管理器）",
     secret,
   );
 }

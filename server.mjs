@@ -88,7 +88,7 @@ const cookie = demo
     : "ep_local";
 const presence = new Map();
 const csrf = key();
-db.exec(`create table if not exists samples(uid integer,id text primary key,title text,body text,created integer,seen integer default 0);
+db.exec(`create table if not exists samples(uid integer,id text primary key,title text,body text,created integer,seen integer default 0,receipt text default '');
 create table if not exists photos(id text primary key,lid text not null,idx integer not null,mime text not null,data blob not null,caption text default '');
 create index if not exists photos_lid on photos(lid,idx);
 create table if not exists seals(lid text primary key,wax text not null);
@@ -101,6 +101,9 @@ create table if not exists lettering(lid text primary key,face text,ruled intege
 create table if not exists recent(uid integer primary key,reading text,listening text,thinking text,weather text);
 create table if not exists profiles(uid integer primary key, avatar text, signature text, bio text, mood text, share integer);
 create table if not exists stationery(lid text primary key, paper text, music text);`);
+try {
+  db.exec("alter table samples add column receipt text default ''");
+} catch {}
 function profile(id) {
   const row = get(
     "select avatar,signature,bio,mood,share from profiles where uid=?",
@@ -225,7 +228,7 @@ function buildLetters(uid, { includeSamples = false, inlineLimit = 0 } = {}) {
   if (includeSamples) {
     const samples = db
       .prepare(
-        "select s.id,s.title,s.body,s.created,s.seen,m.star,m.alarm from samples s left join marks m on s.uid=m.uid and s.id=m.lid where s.uid=?",
+        "select s.id,s.title,s.body,s.created,s.seen,coalesce(s.receipt,'') as receipt,m.star,m.alarm from samples s left join marks m on s.uid=m.uid and s.id=m.lid where s.uid=?",
       )
       .all(uid);
     for (const sample of samples)
@@ -235,7 +238,6 @@ function buildLetters(uid, { includeSamples = false, inlineLimit = 0 } = {}) {
         pen: "Epistola · 试投",
         stamp: 3,
         parent: "",
-        receipt: "",
         paper: "alpine",
         music: "porch",
         face: "pen",
@@ -740,7 +742,16 @@ const server = http.createServer(async (req, res) => {
           run("update samples set seen=1 where uid=? and id=?", uid, id);
           return json({});
         }
-        check(path === "/api/mark", "试投信不支持寄回执", 403);
+        if (path === "/api/receipt") {
+          run(
+            "update samples set seen=1, receipt=? where uid=? and id=? and coalesce(receipt,'')=''",
+            str(p.text, 40, true),
+            uid,
+            id,
+          );
+          return json({});
+        }
+        check(path === "/api/mark", "试投信不支持此操作", 403);
       }
       const l = get("select * from letters where id=?", id);
       atomic(db, () => {

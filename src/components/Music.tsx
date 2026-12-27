@@ -129,46 +129,60 @@ export const Music = forwardRef<
       {!hidden && (
         <>
           <span className={"vinyl " + (playing ? "turning" : "")} />
-          <div>
+          <div className="melodyMeta">
             <b>{music[track]}</b>
             <small>
               {blocked
                 ? "轻点播放，边听边读"
                 : clock
-                  ? "EPISTOLA · " + clock + " · 循环"
-                  : "EPISTOLA · " + fallbackDuration + " · 循环"}
+                  ? clock + " · 单曲循环"
+                  : fallbackDuration + " · 单曲循环"}
             </small>
+            <div
+              className="melodyTrack"
+              onClick={(e) => {
+                const a = player.current;
+                if (!a || !a.duration) return;
+                const rect = e.currentTarget.getBoundingClientRect();
+                const ratio = Math.max(
+                  0,
+                  Math.min(1, (e.clientX - rect.left) / rect.width),
+                );
+                a.currentTime = ratio * a.duration;
+                setProgress(ratio * 100);
+              }}
+              title="点击可跳转播放进度"
+            >
+              <span className="melodyFill" style={{ width: progress + "%" }} />
+            </div>
           </div>
-          <button
-            onClick={() => {
-              if (playing) player.current?.pause();
-              else {
-                M(false);
-                if (player.current) player.current.muted = false;
-                play();
-              }
-            }}
-          >
-            {playing ? "暂停" : "播放"}
-          </button>
-          {!preview && (
+          <div className="melodyBtns">
             <button
               onClick={() => {
-                const nextMuted = !muted;
-                localStorage.epSilence = nextMuted ? "1" : "0";
-                M(nextMuted);
-                if (player.current) player.current.muted = nextMuted;
-                if (!nextMuted && !playing) play();
+                if (playing) player.current?.pause();
+                else {
+                  M(false);
+                  if (player.current) player.current.muted = false;
+                  play();
+                }
               }}
             >
-              {muted ? "开声" : "静音"}
+              {playing ? "暂停" : "播放"}
             </button>
-          )}
-          <span
-            className="melodyBar"
-            aria-hidden="true"
-            style={{ transform: `scaleX(${progress / 100})` }}
-          />
+            {!preview && (
+              <button
+                onClick={() => {
+                  const nextMuted = !muted;
+                  localStorage.epSilence = nextMuted ? "1" : "0";
+                  M(nextMuted);
+                  if (player.current) player.current.muted = nextMuted;
+                  if (!nextMuted && !playing) play();
+                }}
+              >
+                {muted ? "开声" : "静音"}
+              </button>
+            )}
+          </div>
         </>
       )}
     </div>

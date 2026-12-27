@@ -397,9 +397,12 @@ test("双账户、投递隔离、通知重试与备份恢复", async (t) => {
   );
   assert(!(await state(B)).some((x) => x.id === sample.id));
   await call("open", sample, B, 404);
-  await call("receipt", { ...sample, text: "test" }, A, 403);
+  await call("receipt", { ...sample, text: "已阅" }, B, 404);
   await call("open", sample, A);
   assert.equal((await state(A))[0].seen, 1);
+  await call("receipt", { ...sample, text: "已阅" }, A);
+  assert.equal((await state(A))[0].receipt, "已阅");
+  assert.equal((await notices(B)).length, 0);
   db.prepare("delete from photos where lid=?").run(sample.id);
   db.prepare("delete from samples where id=?").run(sample.id);
   await wait(110);

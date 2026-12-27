@@ -1,0 +1,162 @@
+@import "@fontsource/long-cang/index.css";
+@import "@fontsource/ma-shan-zheng/index.css";
+.stockList {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  justify-items: center;
+  max-width: 570px;
+}
+.stockList button {
+  width: 100%;
+  max-width: 160px;
+}
+.mini {
+  width: 100%;
+  max-width: 112px;
+  aspect-ratio: 112/68;
+  box-shadow: 0 3px 6px #372a2333;
+}
+.envelope {
+  width: 100%;
+  height: auto;
+  display: block;
+  max-width: 500px;
+  margin: 12px auto;
+}
+.hero.hasCover {
+  background: linear-gradient(100deg, #f3e6ce, #e2cda7);
+}
+.hasCover .envelope {
+  position: absolute;
+  right: 9%;
+  width: 40%;
+  transform: rotate(5deg);
+  box-shadow: 0 12px 24px #452d1f55;
+  z-index: -1;
+}
+.swatches button {
+  border-color: var(--fine);
+  background: var(--stock, var(--paper));
+  color: var(--ink);
+}
+.swatches button[aria-pressed="true"] {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
+.hand-pen {
+  --face: "Long Cang";
+  --size: 1.22em;
+}
+.hand-brush {
+  --face: "Ma Shan Zheng";
+  --size: 1.1em;
+}
+:is(.hand-pen, .hand-brush)
+  :is(.ink, .pen, .title, h2, article, textarea, .pen input) {
+  font-family: var(--face), var(--song);
+  font-weight: 400;
+}
+:is(.hand-pen, .hand-brush) :is(article, textarea, .pen input) {
+  font-size: 23px;
+}
+.hand-pen :is(article, textarea) {
+  font-size: 26px;
+}
+.ink .large,
+.paper article.large {
+  font-size: 28px;
+}
+.ink textarea {
+  line-height: 2.1;
+  display: block;
+  resize: vertical;
+  padding: 0;
+  min-height: 12.6em;
+  font-family: inherit;
+}
+.ink h2,
+.ink .title {
+  font-size: 24px;
+  margin: 15px 0;
+  color: inherit;
+}
+.ink :is(.pen, .topline, .pen input, .topline span, .proof) {
+  color: inherit;
+}
+.ink .topline span {
+  text-align: left;
+}
+.lined .ink textarea {
+  background: repeating-linear-gradient(
+    transparent 0 calc(2.1em - 1px),
+    #54402638 calc(2.1em - 1px) 2.1em
+  );
+}
+.paper.unlined :is(article, textarea) {
+  background: none;
+}
+.fabric {
+  background: #f1e4ce;
+}
+.cloud {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  color: var(--muted);
+  margin: 12px 0;
+  font-size: 14px;
+}
+.cloud label {
+  cursor: pointer;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.cloud input {
+  height: 18px;
+  width: 18px;
+}
+.night .specimen {
+  filter: brightness(0.82);
+}
+.night .swatches button[class^="page-"] {
+  color: #28291d;
+}
+.choose select {
+  width: auto;
+  max-width: 100%;
+  margin: 10px;
+  padding: 9px;
+  border: 1px solid var(--fine);
+  border-radius: 5px;
+}
+.worktop .envelope {
+  margin: 0 auto;
+}
+@media (max-width: 740px) {
+  .hasCover .envelope {
+    top: 2%;
+    width: min(72%, 345px);
+    right: 50%;
+    transform: translateX(50%) rotate(3deg);
+    margin: 10px 0;
+  }
+  .ink .topline .stamp {
+    width: 58px;
+  }
+  .ink .pen input {
+    width: 68%;
+  }
+  .ink .large {
+    font-size: 26px;
+  }
+  .ink article,
+  .ink textarea {
+    min-width: 0;
+  }
+  .ink .topline span {
+    overflow-wrap: anywhere;
+  }
+}

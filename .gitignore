@@ -12,3 +12,11 @@ output/
 *.pem
 *.key
 
+*.dpapi
+*.dat
+*.enc
+*.sqlite-*
+*.db-*
+**/private/
+*.env
+*.tar.gz

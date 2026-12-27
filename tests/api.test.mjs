@@ -137,8 +137,25 @@ test("双账户、投递隔离、通知重试与备份恢复", async (t) => {
       stamp: 1,
     };
   await call("settings", { name: "月", notify: "mail" }, B);
+  const value = { ...letter, created: Date.now() };
+  await call("draft", { id, value, revision: 0 }, A);
+  const drafts = async (c) => (await call("state", undefined, c)).drafts;
+  assert.equal((await drafts(B)).length, 0);
+  assert.equal((await drafts(A))[0].value.body, letter.body);
+  await call(
+    "draft",
+    { id, value: { ...value, body: "another change" }, revision: 0 },
+    A,
+    409,
+  );
+  await call("draft", { id, value: null, revision: 0 }, A, 409);
+  await call("send", letter, A, 409);
+  letter.revision = 1;
   await call("send", letter, "", 401);
   await call("send", letter, A);
+  assert.equal((await drafts(A))[0].value, null);
+  await call("draft", { id, value, revision: 1 }, A, 409);
+  assert.equal((await state(A))[0].seen, 0);
   await call("send", letter, A);
   await call("send", { ...letter, body: "变更" }, A, 409);
   assert.equal((await state(B)).length, 1);
@@ -156,7 +173,7 @@ test("双账户、投递隔离、通知重试与备份恢复", async (t) => {
   await call("mark", { id, star: true, alarm: Date.now() + 90 }, B);
   await call("receipt", { id, text: "收到" }, A, 403);
   const first = (await state(A))[0];
-  assert.equal(first.seen, null);
+  assert.equal(first.seen, 1);
   assert.equal(first.star, null);
   assert.equal(first.alarm, null);
   assert.equal(first.receipt, "");

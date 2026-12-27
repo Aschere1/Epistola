@@ -28,7 +28,11 @@ import {
 import "@fontsource/cormorant-garamond/latin-600.css";
 import "@fontsource/cormorant-garamond/latin-500-italic.css";
 import "./style.css";
+import { thumbs } from "./thumbs";
+import "./paper.css";
 type Draft = {
+  face?: string;
+  ruled?: number;
   music?: string;
   paper?: string;
   id: string;
@@ -83,6 +87,7 @@ type Profile = {
   online: boolean | null;
 };
 type State = {
+  drafts?: { id: string; revision: number; value: Draft | null }[];
   profile: Profile;
   friend: Profile;
   notices?: Notice[];
@@ -127,7 +132,7 @@ async function api(action: string, data?: object) {
   );
   const result = await r.json();
   if (result.csrf) csrf = result.csrf;
-  if (!r.ok) throw Error(result.error);
+  if (!r.ok) throw Object.assign(Error(result.error), { status: r.status });
   return result;
 }
 function Brand() {
@@ -350,7 +355,7 @@ function App() {
     const poll = () => {
       if (!document.hidden) refresh();
     };
-    const int = setInterval(poll, 60000);
+    const int = setInterval(poll, 30000);
     window.addEventListener("online", poll);
     document.addEventListener("visibilitychange", poll);
     return () => {
@@ -390,7 +395,11 @@ function App() {
       ) : !state.user ? (
         <Login act={act} say={say} />
       ) : (
-        <Desk key={state.user.id} {...{ state, page, say, act }} />
+        <Desk
+          refresh={refresh}
+          key={state.user.id}
+          {...{ state, page, say, act }}
+        />
       )}
       {toast && (
         <div role="status" className="toast">
@@ -406,7 +415,13 @@ type Props = {
   say: (s: string) => void;
   act: (a: string, p: object, msg?: string) => Promise<boolean>;
 };
-function Desk({ state, page, say, act }: Props) {
+function Desk({
+  state,
+  page,
+  say,
+  act,
+  refresh,
+}: Props & { refresh: () => Promise<void> }) {
   const { user: u, partner, letters, demo } = state;
   const [tab, id] = page.split("/");
   const prefix = "ep:" + (demo ? "sample" : "private") + u.id + ":";
@@ -434,6 +449,154 @@ function Desk({ state, page, say, act }: Props) {
     }
     return () => window.removeEventListener("storage", sync);
   }, []);
+  const cloudPref = "sync:" + prefix;
+  const [sync, Sy] = useState(localStorage.getItem(cloudPref) === "yes");
+  const [saving, Status] = useState("");
+  const inFlight = useRef<Promise<void> | null>(null);
+  const meta = (key: string) =>
+    JSON.parse(
+      localStorage.getItem(cloudPref + key) || '{"revision":0,"text":""}',
+    ) as { revision: number; text: string };
+  const remember = (id: string, revision: number, text: string) =>
+    localStorage.setItem(cloudPref + id, JSON.stringify({ revision, text }));
+  function conflict(d: Draft) {
+    const fork = {
+      ...d,
+      id: crypto.randomUUID(),
+      created: Date.now(),
+      title: ("副本 · " + d.title).slice(0, 100),
+    };
+    localStorage.setItem(prefix + fork.id, JSON.stringify(fork));
+    if (route() === "write/" + d.id) go("write/" + fork.id);
+    say("另一台设备改过这封信。你的修改已另存为副本。");
+  }
+  useEffect(() => {
+    if (!sync) return;
+    let change = false;
+    try {
+      for (const row of state.drafts || []) {
+        const m = meta(row.id);
+        if (row.revision <= m.revision) continue;
+        const value = localStorage.getItem(prefix + row.id),
+          text = row.value ? JSON.stringify(row.value) : "";
+        if (value && value !== m.text && value !== text)
+          conflict(JSON.parse(value));
+        if (text) localStorage.setItem(prefix + row.id, text);
+        else localStorage.removeItem(prefix + row.id);
+        remember(row.id, row.revision, text);
+        change = true;
+      }
+      if (change) D(load());
+    } catch {
+      say("本机空间不足，请保留原设备上的草稿并释放空间");
+    }
+  }, [state.drafts, sync]);
+  async function pushCloud() {
+    if (!sync) return;
+    if (inFlight.current) return inFlight.current;
+    const request = async () => {
+      for (const d of load()) {
+        const text = JSON.stringify(d),
+          m = meta(d.id);
+        if (text === m.text || (!d.body && !d.title && !m.revision)) continue;
+        if (localStorage.getItem(prefix + d.id) !== text) continue;
+        Status("正在同步…");
+        try {
+          const result = await api("draft", {
+            actor: u.id,
+            id: d.id,
+            revision: m.revision,
+            value: d,
+          });
+          if (
+            localStorage.getItem(prefix + d.id) &&
+            meta(d.id).revision < result.revision
+          )
+            remember(d.id, result.revision, text);
+        } catch (err) {
+          if ((err as { status?: number }).status === 409) {
+            const local = localStorage.getItem(prefix + d.id);
+            if (local && meta(d.id).revision === m.revision) {
+              conflict(JSON.parse(local));
+              localStorage.removeItem(prefix + d.id);
+              D(load());
+              await refresh();
+            }
+          }
+          Status("尚未同步，已保存到本机");
+          return;
+        }
+      }
+      Status("已同步到云端");
+    };
+    inFlight.current = request().finally(() => {
+      inFlight.current = null;
+    });
+    return inFlight.current;
+  }
+  useEffect(() => {
+    if (!sync) return;
+    Status("等待同步…");
+    const task = () => {
+      void pushCloud();
+    };
+    const timer = setTimeout(task, 850);
+    const retry = setInterval(task, 12000);
+    const hide = () => {
+      if (document.hidden) task();
+    };
+    window.addEventListener("online", task);
+    document.addEventListener("visibilitychange", hide);
+    return () => {
+      clearTimeout(timer);
+      clearInterval(retry);
+      window.removeEventListener("online", task);
+      document.removeEventListener("visibilitychange", hide);
+    };
+  }, [drafts, sync]);
+  async function discard(d: Draft) {
+    if (!confirm("删除这份草稿？已同步的版本也会删除。")) return;
+    await inFlight.current;
+    const m = meta(d.id);
+    if (m.revision && m.text) {
+      if (!sync) return say("这是已同步草稿，请先开启同步。");
+      try {
+        const r = await api("draft", {
+          actor: u.id,
+          id: d.id,
+          revision: m.revision,
+          value: null,
+        });
+        remember(d.id, r.revision, "");
+      } catch {
+        return say("没有删除，请联网并刷新后检查最新版本");
+      }
+    }
+    remove(d.id);
+  }
+  const cloud = (
+    <div className="cloud">
+      <label>
+        <input
+          type="checkbox"
+          checked={sync}
+          onChange={(e) => {
+            if (
+              e.target.checked &&
+              !confirm(
+                "将此浏览器中该账号的草稿同步到服务器？仅本人账号可见，服务器管理员能访问数据库。请只在私人设备上开启。",
+              )
+            )
+              return;
+            localStorage.setItem(cloudPref, e.target.checked ? "yes" : "no");
+            Sy(e.target.checked);
+          }}
+        />{" "}
+        同步我的草稿
+      </label>
+      <span>{sync ? saving : "仅存本机"}</span>
+    </div>
+  );
   const mine = (l: Letter) => l.author === u.id;
   const fresh = letters.filter((l) => !mine(l) && !l.seen);
   const notices = state.notices ?? [];
@@ -459,9 +622,18 @@ function Desk({ state, page, say, act }: Props) {
   const due = letters.filter((l) => l.alarm < 0);
   const current = letters.find((l) => l.id === id);
   useEffect(() => {
-    if (tab === "read" && current && !mine(current) && !current.seen)
-      void act("open", { id });
-  }, [page, current?.seen]);
+    if (tab !== "read" || !current || mine(current)) return;
+    const mark = () => {
+      if (!document.hidden) void act("open", { id });
+    };
+    mark();
+    document.addEventListener("visibilitychange", mark);
+    window.addEventListener("online", mark);
+    return () => {
+      document.removeEventListener("visibilitychange", mark);
+      window.removeEventListener("online", mark);
+    };
+  }, [page, current?.id]);
   function write(parent = "") {
     const d = {
       id: crypto.randomUUID(),
@@ -487,6 +659,7 @@ function Desk({ state, page, say, act }: Props) {
   }
   function remove(i: string) {
     localStorage.removeItem(prefix + i);
+    localStorage.removeItem(cloudPref + i);
     D(load());
   }
   const back = (to = "desk", label = "回到书桌") => (
@@ -517,8 +690,10 @@ function Desk({ state, page, say, act }: Props) {
               {l.title}
             </b>
             <span>
-              {l.receipt && mine(l) && (
-                <span className="receiptMini">已回执 · </span>
+              {mine(l) && (
+                <span className="receiptMini">
+                  {l.receipt ? "已回执" : l.seen ? "已拆阅" : "已送达"} ·{" "}
+                </span>
               )}
               {mine(l) ? "寄给 " + partner : "来自 " + l.pen} <em>·</em>{" "}
               {date(l.created)}
@@ -535,7 +710,7 @@ function Desk({ state, page, say, act }: Props) {
                 <Stamp />
                 {mine(l) ? "已回执" : "已盖章"}
               </>
-            ) : mine(l) ? (
+            ) : mine(l) && !l.seen ? (
               <>
                 <Send />
                 已送达
@@ -694,7 +869,7 @@ function Desk({ state, page, say, act }: Props) {
         ) : tab === "desk" ? (
           <>
             <section
-              className="hero"
+              className={"hero " + (stock(fresh[0]) >= 0 ? "hasCover" : "")}
               onClick={(e) => {
                 if (
                   fresh.length &&
@@ -704,6 +879,7 @@ function Desk({ state, page, say, act }: Props) {
               }}
               data-new={!!fresh.length}
             >
+              {stock(fresh[0]) >= 0 && <Cover n={stock(fresh[0])} />}
               <div>
                 <small>
                   <i />
@@ -766,6 +942,11 @@ function Desk({ state, page, say, act }: Props) {
                 <ChevronRight />
               </a>
             ))}
+            {fresh.length > 0 && (
+              <p className="muted">
+                拆开来信后，寄信人会看到「已拆阅」。盖章回执可选。
+              </p>
+            )}
             <div className="heading">
               <h2>最近往来</h2>
               <small>CORRESPONDENCE</small>
@@ -815,8 +996,9 @@ function Desk({ state, page, say, act }: Props) {
               <small>DRAFTS</small>
             </div>
             <p className="muted">
-              仅保存在这台设备的当前浏览器，清理网站数据会一并删除。
+              开启后可在其他设备用同一账号继续写。请等到显示已同步再换设备。关闭同步不会删除已有副本。
             </p>
+            {cloud}
             {drafts.map((d) => (
               <div className="row" key={d.id}>
                 <a href={"#write/" + d.id}>
@@ -831,10 +1013,7 @@ function Desk({ state, page, say, act }: Props) {
                 <button
                   className="icon"
                   aria-label="删除草稿"
-                  onClick={() =>
-                    confirm("删除这份本机草稿？删除后无法恢复。") &&
-                    remove(d.id)
-                  }
+                  onClick={() => discard(d)}
                 >
                   <Trash2 />
                 </button>
@@ -845,7 +1024,20 @@ function Desk({ state, page, say, act }: Props) {
         ) : tab === "write" && draft ? (
           <Editor
             key={id}
-            {...{ draft, partner, say, act }}
+            cloud={cloud}
+            {...{ draft, partner, say }}
+            act={async (action, body, msg) => {
+              if (action !== "send") return act(action, body, msg);
+              await inFlight.current;
+              if (sync) await pushCloud();
+              if (!localStorage.getItem(prefix + id)) return false;
+              const m = meta(id);
+              if (sync && m.text !== JSON.stringify(body)) {
+                say("草稿未同步，请稍后重试");
+                return false;
+              }
+              return act(action, { ...body, revision: m.revision }, msg);
+            }}
             parent={letters.find((l) => l.id === draft.parent)}
             save={(d, prev) => {
               if (d) {
@@ -915,6 +1107,7 @@ function Desk({ state, page, say, act }: Props) {
 }
 
 function Editor({
+  cloud,
   draft,
   partner,
   parent,
@@ -923,6 +1116,7 @@ function Editor({
   say,
 }: {
   draft: Draft;
+  cloud: React.ReactNode;
   partner: string;
   parent?: Letter;
   save: (d?: Draft, prev?: Draft) => void;
@@ -933,6 +1127,9 @@ function Editor({
     [preview, V] = useState(false),
     [busy, B] = useState(false),
     [saved, S] = useState(true);
+  useEffect(() => {
+    D(draft);
+  }, [draft]);
   function edit(v: Partial<Draft>) {
     const next = { ...d, ...v, created: Date.now() };
     D(next);
@@ -964,6 +1161,7 @@ function Editor({
           {saved ? "已存于本机" : "保存失败，请先复制原文"} · {d.body.length} 字
         </span>
       </div>
+      {cloud}
       <div className={parent ? "split" : ""}>
         {parent && (
           <details className="original" open={innerWidth > 820}>
@@ -986,12 +1184,12 @@ function Editor({
         )}
         <div className="sheet">
           {!preview && <Stationery d={d} edit={edit} />}
-          {preview && d.music && <Music preview />}
-          <div
-            className={
-              "paper tone" + d.stamp + " page-" + (d.paper || "classic")
-            }
-          >
+          {preview && stock(d) >= 0 && <Cover n={stock(d)} />}
+          {preview && d.music && (
+            <Music preview track={d.music} key={d.music} />
+          )}
+          <Sheet letter={d}>
+            {" "}
             <div className="topline">
               <span>
                 致 {partner}
@@ -1042,7 +1240,7 @@ function Editor({
                 </label>
               </>
             )}
-          </div>
+          </Sheet>
           {!preview && (
             <div className="stationery">
               {names.map((s, n) => (
@@ -1123,6 +1321,7 @@ function Reader({
     [text, T] = useState("展信甚喜"),
     [show, H] = useState(false),
     [time, W] = useState("");
+  const [plain, Plain] = useState(false);
   const mine = l.author === state.user.id,
     id = l.id;
   const related = state.letters.filter(
@@ -1131,10 +1330,25 @@ function Reader({
   return (
     <div className="sheet unfolding">
       <div className="toolbar">{controls}</div>
-      {l.music === "shore" && <Music key={l.id} />}
-      <div
-        className={"paper tone" + l.stamp + " page-" + (l.paper || "classic")}
+      <div className="toolbar">
+        <span>
+          {mine
+            ? l.receipt
+              ? "已回执"
+              : l.seen
+                ? "对方已拆阅"
+                : "已送达"
+            : "已拆阅 · 盖章回执可选"}
+        </span>
+        <button onClick={() => Plain(!plain)}>
+          {plain ? "原信样式" : "纯净阅读"}
+        </button>
+      </div>
+      {l.music && <Music key={l.id} track={l.music} />}
+      <Sheet
+        letter={plain ? { ...l, paper: "blank", face: "song", ruled: 0 } : l}
       >
+        {" "}
         <div className="topline">
           <span>
             {mine ? "寄给 " + state.partner : "来自 " + l.pen}
@@ -1147,7 +1361,7 @@ function Reader({
         <article className={large ? "large" : ""}>{l.body}</article>
         <p className="pen">{l.pen}</p>
         {l.receipt && <div className="seal">{l.receipt}</div>}
-      </div>
+      </Sheet>
       <div className="tools">
         <button onClick={() => H(!show)}>
           <Bookmark fill={l.alarm ? "currentColor" : "none"} />
@@ -1167,7 +1381,7 @@ function Reader({
       {stamp && !l.receipt && (
         <div className="panel">
           <h3>给对方一枚回执</h3>
-          <p>只有盖章后，对方才知道你已读完。回执只能寄一次。</p>
+          <p>拆阅状态已经自动更新。还想给对方留句话吗？回执只能寄一次。</p>
           <div className="tools">
             {["展信甚喜", "收到啦", "我认真看完了", "容我慢慢作答"].map((s) => (
               <button key={s} onClick={() => T(s)}>
@@ -1350,7 +1564,7 @@ function Preferences({
           {night ? <Sun /> : <Moon />}
           {night ? "日间" : "夜间"}阅读
         </button>
-        <p>导出已寄出和收到的信件，不含本机草稿。文件为明文，请妥善保存。</p>
+        <p>导出已寄出和收到的信件，不含草稿。文件为明文，请妥善保存。</p>
         <div className="tools">
           <button onClick={() => download(false)}>
             <Download />
@@ -1412,37 +1626,85 @@ function Stationery({
   edit: (x: Partial<Draft>) => void;
 }) {
   return (
-    <details className="choose">
+    <details className="choose" open>
       <summary>
-        信纸与配乐　·　
+        信纸、字体与配乐　·　{samples[stock(d)]?.title}
         {papers.find((p) => p[0] === (d.paper || "classic"))?.[1]}{" "}
         {d.music ? " ♫" : ""}
       </summary>
+      <div className="stockList">
+        {samples.map((item, i) => (
+          <button
+            key={item.id}
+            aria-pressed={stock(d) === i}
+            onClick={() => edit({ paper: item.id })}
+          >
+            <Thumb n={i} />
+            {item.title}
+          </button>
+        ))}
+      </div>
       <div className="swatches">
         {papers.map(([k, n]) => (
           <button
             key={k}
             className={"page-" + k}
             aria-pressed={(d.paper || "classic") === k}
-            onClick={() => edit({ paper: k })}
+            onClick={() => edit({ paper: k, ruled: k === "blank" ? 0 : 1 })}
           >
             {n}
           </button>
         ))}
       </div>
+
+      <div className="swatches">
+        {faces.map(([v, label]) => (
+          <button
+            key={v}
+            aria-pressed={(d.face || "song") === v}
+            onClick={() => edit({ face: v })}
+          >
+            {label}
+          </button>
+        ))}
+        <button
+          aria-pressed={d.ruled !== 0 && d.paper !== "blank"}
+          onClick={() =>
+            edit({
+              paper: d.paper === "blank" ? "classic" : d.paper,
+              ruled: d.paper === "blank" || d.ruled === 0 ? 1 : 0,
+            })
+          }
+        >
+          横线
+        </button>
+      </div>
       <label>
-        <input
-          type="checkbox"
-          checked={!!d.music}
-          onChange={(e) => edit({ music: e.target.checked ? "shore" : "" })}
-        />{" "}
-        随信附上《湖岸慢笺》 · 钢琴与大提琴
+        随信音乐
+        <select
+          aria-label="随信音乐"
+          value={d.music || ""}
+          onChange={(e) => edit({ music: e.target.value })}
+        >
+          <option value="">不附音乐</option>
+          {Object.entries(music).map(([v, label]) => (
+            <option value={v} key={v}>
+              {label}
+            </option>
+          ))}
+        </select>
       </label>
-      {d.music && <Music preview />}
+      {d.music && <Music track={d.music} key={d.music} preview />}
     </details>
   );
 }
-function Music({ preview = false }: { preview?: boolean }) {
+function Music({
+  preview = false,
+  track,
+}: {
+  preview?: boolean;
+  track: string;
+}) {
   const player = useRef<HTMLAudioElement>(null);
   const [playing, P] = useState(false),
     [muted, M] = useState(localStorage.epSilence === "1"),
@@ -1464,7 +1726,7 @@ function Music({ preview = false }: { preview?: boolean }) {
     <div className="melody">
       <audio
         ref={player}
-        src="/shore.mp3"
+        src={"/" + track + ".mp3"}
         loop
         muted={muted}
         preload="none"
@@ -1476,8 +1738,14 @@ function Music({ preview = false }: { preview?: boolean }) {
       />
       <span className={"vinyl " + (playing ? "turning" : "")} />
       <div>
-        <b>湖岸慢笺</b>
-        <small>{blocked ? "轻点播放，边听边读" : "EPIS­TOLA · 01:20"}</small>
+        <b>{music[track]}</b>
+        <small>
+          {blocked
+            ? "轻点播放，边听边读"
+            : track === "shore"
+              ? "EP​ISTOLA · 01:20"
+              : "EPISTOLA · 01:10"}
+        </small>
       </div>
       <button
         onClick={() => {
@@ -1679,17 +1947,119 @@ function ProfileEdit({
   );
 }
 
-const samples = [
-  { title: "橄榄手札", latin: "Olea", x: 20, w: 485 },
-  { title: "山茶花笺", latin: "Camellia", x: 523, w: 488 },
-  { title: "远海来信", latin: "Marina", x: 1030, w: 487 },
+const music: Record<string, string> = {
+  shore: "湖岸慢笺",
+  meadow: "晨光牧野",
+  stroll: "午后杂货铺",
+  porch: "暮色小径",
+};
+const faces = [
+  ["song", "原版宋体"],
+  ["pen", "龙藏手书"],
+  ["brush", "马善政毛笔"],
 ];
-function Stock({ n, y, h }: { n: number; y: number; h: number }) {
-  const { x, w } = samples[n];
+const samples = [
+  { id: "olea", title: "橄榄手札", latin: "Olea" },
+  { id: "camellia", title: "山茶花笺", latin: "Camellia" },
+  { id: "marina", title: "远海来信", latin: "Marina" },
+  { id: "nocturne", title: "星夜观测", latin: "Nocturne" },
+  { id: "wisteria", title: "紫藤庭院", latin: "Wisteria" },
+  { id: "alpine", title: "雪松木屋", latin: "Alpine" },
+];
+function stock(d?: Draft) {
+  return samples.findIndex((s) => s.id === d?.paper);
+}
+function Thumb({ n }: { n: number }) {
   return (
-    <svg viewBox={[x, y, w, h].join(" ")} aria-hidden="true">
-      <image href="/atelier.webp" width="1536" height="1024" />
+    <img alt="" className="mini" src={"data:image/webp;base64," + thumbs[n]} />
+  );
+}
+function Cover({ n }: { n: number }) {
+  return (
+    <img
+      alt={samples[n].title + "信封"}
+      className="envelope"
+      src={"/post-v1/" + n + "-cover.webp"}
+    />
+  );
+}
+function Sheet({
+  letter: d,
+  children,
+}: {
+  letter: Draft;
+  children: React.ReactNode;
+}) {
+  const n = stock(d);
+  return n < 0 ? (
+    <div
+      className={
+        "paper tone" +
+        d.stamp +
+        " page-" +
+        (d.paper || "classic") +
+        " hand-" +
+        (d.face || "song") +
+        (d.ruled === 0 ? " unlined" : "")
+      }
+    >
+      {children}
+    </div>
+  ) : (
+    <div className={"worktop studio" + n}>
+      <Folio n={n} face={d.face || "song"} lines={d.ruled !== 0}>
+        {children}
+      </Folio>
+    </div>
+  );
+}
+function Folio({
+  n,
+  face,
+  lines,
+  children,
+}: {
+  n: number;
+  face: string;
+  lines: boolean;
+  children: React.ReactNode;
+}) {
+  const w = [485, 488, 487, 486, 489, 487][n],
+    h = n < 3 ? 680 : 687;
+  const url = "/post-v1/" + n + "-sheet.webp";
+  const part = (y: number, height: number) => (
+    <svg viewBox={[0, y, w, height].join(" ")} aria-hidden="true">
+      <image href={url} width={w} height={h} />
     </svg>
+  );
+  return (
+    <div className={"specimen hand-" + face + (lines ? " lined" : "")}>
+      {part(0, 288)}
+      <div className="fabric">
+        <svg className="fiber" width="100%" height="100%" aria-hidden="true">
+          <defs>
+            <pattern
+              id="fibre"
+              patternUnits="userSpaceOnUse"
+              width="100%"
+              height="60"
+            >
+              <svg
+                width="100%"
+                height="60"
+                viewBox={[0, 297, w, 60].join(" ")}
+                preserveAspectRatio="none"
+              >
+                <image href={url} width={w} height={h} />
+              </svg>
+            </pattern>
+          </defs>
+          <rect width="100%" height="100%" fill="url(#fibre)" />
+        </svg>
+        <div className="ink">{children}</div>
+      </div>
+      {part(390, h - 390)}
+    </div>
   );
 }
 function Atelier() {
@@ -1697,7 +2067,8 @@ function Atelier() {
     [open, O] = useState(false),
     [lines, L] = useState(true),
     [long, G] = useState(false);
-  const { title, latin, x, w } = samples[n];
+  const { title, latin } = samples[n];
+  const [face, F] = useState("song");
   const body =
     "展信佳，\n\n下午去了一趟旧书店。翻开一本游记，里面掉出一张很薄的船票，背面写着一句话。\n\n「到岸的时候，记得回头看。」";
   const extra =
@@ -1713,8 +2084,15 @@ function Atelier() {
       <div className="stockList">
         {samples.map((s, i) => (
           <button key={s.title} aria-pressed={n === i} onClick={() => N(i)}>
-            <Stock n={i} y={705} h={304} />
+            <Thumb n={i} />
             {s.title}
+          </button>
+        ))}
+      </div>
+      <div className="swatches">
+        {faces.map(([v, title]) => (
+          <button key={v} aria-pressed={face === v} onClick={() => F(v)}>
+            {title}
           </button>
         ))}
       </div>
@@ -1741,53 +2119,18 @@ function Atelier() {
               onClick={() => O(true)}
               aria-label={"打开" + title}
             >
-              <Stock n={n} y={705} h={304} />
+              <Cover n={n} />
             </button>
           ) : (
-            <div className={"specimen " + (lines ? "lined" : "")}>
-              <Stock n={n} y={15} h={288} />
-              <div className="fabric">
-                <svg
-                  className="fiber"
-                  width="100%"
-                  height="100%"
-                  aria-hidden="true"
-                >
-                  <defs>
-                    <pattern
-                      id="fibre"
-                      patternUnits="userSpaceOnUse"
-                      width="100%"
-                      height="60"
-                    >
-                      <svg
-                        width="100%"
-                        height="60"
-                        viewBox={[x, 312, w, 60].join(" ")}
-                        preserveAspectRatio="none"
-                      >
-                        <image
-                          href="/atelier.webp"
-                          width="1536"
-                          height="1024"
-                        />
-                      </svg>
-                    </pattern>
-                  </defs>
-                  <rect width="100%" height="100%" fill="url(#fibre)" />
-                </svg>
-                <div className="ink">
-                  <span>冬日 · 十二月</span>
-                  <article>{body + (long ? extra : "")}</article>
-                  <p>
-                    顺颂时祺
-                    <br />
-                    远舟
-                  </p>
-                </div>
-              </div>
-              <Stock n={n} y={405} h={290} />
-            </div>
+            <Folio n={n} face={face} lines={lines}>
+              <span>冬日 · 十二月</span>
+              <article>{body + (long ? extra : "")}</article>
+              <p>
+                顺颂时祺
+                <br />
+                远舟
+              </p>
+            </Folio>
           )}
           <div className="caption">
             {latin}　·　{title}

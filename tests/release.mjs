@@ -51,7 +51,7 @@ try {
     await p.getByLabel("确认密码").fill("synthetic-password");
     await p.getByRole("checkbox").check();
     await p.getByText("开通信箱").click();
-    await p.getByRole("heading",{name:"来日方长",exact:true}).waitFor();
+    await p.getByRole("heading", { name: "来日方长", exact: true }).waitFor();
     assert(
       (await p.context().cookies()).some(
         (c) => c.httpOnly && c.expires * 1000 > Date.now() + 89 * 86400000,
@@ -62,13 +62,52 @@ try {
   assert.equal(pages.length, 2);
   const [a, b] = pages;
   await a.getByText("提笔写信").click();
+  a.on("dialog", (d) => d.accept());
+  await a.getByLabel("同步我的草稿").check();
+  await a.getByRole("button", { name: "紫藤庭院" }).click();
+  await a.getByText("龙藏手书").click();
+  await a.getByLabel("随信音乐").selectOption("porch");
   await a.getByLabel("信件正文").fill("发行包验证");
-  await a.getByText("装入信封").click();
-  await a.getByText("确认寄出").click();
-  await a.getByText("已送达").waitFor({ state: "attached" });
+  await a.getByText("已同步到云端").waitFor();
+  const phone = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+  });
+  phone.setDefaultTimeout(10000);
+  phone.on("dialog", (d) => d.accept());
+  await phone.goto(ORIGIN);
+  await phone.getByLabel("账号", { exact: true }).fill("test-user-0");
+  await phone.getByLabel("密码", { exact: true }).fill("synthetic-password");
+  await phone.getByText("进入书桌").click();
+  await phone.getByRole("link", { name: /草稿/ }).click();
+  await phone.getByLabel("同步我的草稿").check();
+  await phone.getByText("未命名草稿").click();
+  assert.equal(await phone.getByLabel("信件正文").inputValue(), "发行包验证");
+  await phone.getByLabel("信件正文").fill("从手机续写的信");
+  await phone.getByText("已同步到云端").waitFor();
+  await a.getByLabel("信件正文").fill("电脑上的不同修改");
+  await a.getByText(/已另存为副本/).waitFor();
+  await phone.getByText("装入信封").click();
+  await phone.getByText("确认寄出").click();
+  await phone
+    .locator(".status")
+    .filter({ hasText: "已送达" })
+    .waitFor({ state: "attached" });
   await b.reload();
   await b.getByText("拆阅来信").click();
-  await b.getByText("发行包验证").waitFor();
+  await b.getByText("从手机续写的信").waitFor();
+  await b.locator(".specimen.hand-pen").waitFor();
+  await b.evaluate(() => document.fonts.ready);
+  await b.waitForTimeout(800);
+  await b.screenshot({
+    path: "output/playwright/live-paper.png",
+    fullPage: true,
+    style: "nav,.toast{visibility:hidden!important}",
+  });
+  await phone.reload();
+  await phone
+    .locator(".status")
+    .filter({ hasText: "已拆阅" })
+    .waitFor({ state: "attached" });
   await b.getByLabel("个人设置").click();
 
   await b.getByText(/修改密码 ·/).click();
@@ -94,4 +133,3 @@ try {
   }
   rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
 }
-

@@ -81,7 +81,9 @@ const cookie = demo
     : "ep_local";
 const presence = new Map();
 const csrf = key();
-db.exec(`create table if not exists recent(uid integer primary key,reading text,listening text,thinking text,weather text);
+db.exec(`create table if not exists drafts(uid integer,id text,revision integer not null,body text,primary key(uid,id));
+create table if not exists lettering(lid text primary key,face text,ruled integer);
+create table if not exists recent(uid integer primary key,reading text,listening text,thinking text,weather text);
 create table if not exists profiles(uid integer primary key, avatar text, signature text, bio text, mood text, share integer);
 create table if not exists stationery(lid text primary key, paper text, music text);`);
 function profile(id) {
@@ -141,9 +143,10 @@ const server = http.createServer(async (req, res) => {
       check(file, "页面不存在", 404);
       res.writeHead(200, {
         "Content-Type": file[0],
-        "Cache-Control": path.startsWith("/assets/")
-          ? "public,max-age=31536000,immutable"
-          : "no-cache",
+        "Cache-Control":
+          path.startsWith("/assets/") || path.startsWith("/post-v1/")
+            ? "public,max-age=31536000,immutable"
+            : "no-cache",
       });
       return res.end(file[1]);
     }
@@ -297,7 +300,7 @@ const server = http.createServer(async (req, res) => {
         presence.set(uid, Date.now());
       const letters = db
         .prepare(
-          "select l.*,s.paper,s.music, case when author=? then null else l.opened end as seen,m.star,m.alarm from letters l left join marks m on l.id=m.lid and m.uid=? left join stationery s on s.lid=l.id order by created desc,l.rowid desc",
+          "select l.*,s.paper,s.music,t.face,t.ruled,case when author=? then (l.opened=2 or l.receipt!='') else (l.opened>0) end as seen,m.star,m.alarm from letters l left join marks m on l.id=m.lid and m.uid=? left join stationery s on s.lid=l.id left join lettering t on t.lid=l.id order by created desc,l.rowid desc",
         )
         .all(uid, uid);
       for (const l of letters) delete l.opened;
@@ -305,6 +308,14 @@ const server = http.createServer(async (req, res) => {
         demo,
         csrf,
         user: u,
+        drafts: db
+          .prepare("select id,revision,body from drafts where uid=?")
+          .all(uid)
+          .map((row) => ({
+            id: row.id,
+            revision: row.revision,
+            value: row.body ? JSON.parse(row.body) : null,
+          })),
         profile: profile(uid),
         friend: profile(other),
         partner: get("select name from users where id=?", other).name,
@@ -321,7 +332,51 @@ const server = http.createServer(async (req, res) => {
         ).n,
       });
     }
-    if (path === "/api/profile") {
+    if (path === "/api/draft") {
+      const id = str(p.id, 36, true);
+      check(
+        /^[a-f0-9-]{36}$/.test(id) &&
+          Number.isSafeInteger(p.revision) &&
+          p.revision >= 0,
+      );
+      const old = get(
+        "select revision,body from drafts where uid=? and id=?",
+        uid,
+        id,
+      );
+      const body = p.value === null ? null : JSON.stringify(p.value);
+      if (body !== null) {
+        const d = p.value;
+        check(
+          d &&
+            d.id === id &&
+            typeof d.title === "string" &&
+            typeof d.body === "string" &&
+            typeof d.pen === "string" &&
+            Number.isSafeInteger(d.created) &&
+            [0, 1, 2, 3].includes(d.stamp),
+        );
+        check(
+          !get("select id from letters where id=?", id),
+          "已寄出，请另存草稿",
+          409,
+        );
+      }
+      if (old && old.body === body) return json({ revision: old.revision });
+      check(
+        (old?.revision ?? 0) === p.revision && old?.body !== null,
+        "草稿版本冲突",
+        409,
+      );
+      run(
+        "insert or replace into drafts values(?,?,?,?)",
+        uid,
+        id,
+        p.revision + 1,
+        body,
+      );
+      return json({ revision: p.revision + 1 });
+    } else if (path === "/api/profile") {
       const avatar = str(p.avatar, 95000);
       check(
         !avatar ||
@@ -432,12 +487,29 @@ const server = http.createServer(async (req, res) => {
       const l = get("select * from letters where id=?", id);
       atomic(db, () => {
         if (path === "/api/send") {
+          const face = p.face ?? "song",
+            ruled = p.ruled ?? (p.paper === "blank" ? 0 : 1);
+          check(
+            ["song", "brush", "pen"].includes(face) && [0, 1].includes(ruled),
+          );
           const paper = p.paper ?? "classic",
             music = p.music ?? "";
           check(
-            ["classic", "lake", "rose", "night", "honey", "blank"].includes(
-              paper,
-            ) && ["", "shore"].includes(music),
+            [
+              "classic",
+              "lake",
+              "rose",
+              "night",
+              "honey",
+              "blank",
+              "olea",
+              "camellia",
+              "marina",
+              "nocturne",
+              "wisteria",
+              "alpine",
+            ].includes(paper) &&
+              ["", "shore", "meadow", "stroll", "porch"].includes(music),
           );
           check(/^[a-f0-9-]{36}$/.test(id) && [0, 1, 2, 3].includes(p.stamp));
           const title = str(p.title, 100) || "无题",
@@ -445,6 +517,15 @@ const server = http.createServer(async (req, res) => {
             pen = str(p.pen, 24) || u.name,
             parent = str(p.parent, 64);
           if (l) {
+            const type = get(
+              "select face,ruled from lettering where lid=?",
+              id,
+            );
+            check(
+              !type || (type.face === face && type.ruled === ruled),
+              "寄出的字体或横线已不同，请另起一封",
+              409,
+            );
             const prev = get("select * from stationery where lid=?", id);
             check(
               (prev?.paper ?? "classic") === paper &&
@@ -465,6 +546,23 @@ const server = http.createServer(async (req, res) => {
             return;
           }
           check(!parent || get("select id from letters where id=?", parent));
+          const cloud = get(
+            "select revision,body from drafts where uid=? and id=?",
+            uid,
+            id,
+          );
+          if (cloud) {
+            check(
+              cloud.body !== null && p.revision === cloud.revision,
+              "草稿有新版本，请回草稿页同步后再寄",
+              409,
+            );
+            run(
+              "update drafts set body=null,revision=revision+1 where uid=? and id=?",
+              uid,
+              id,
+            );
+          }
           run(
             "insert into letters values(?,?,?,?,?,?,?,?,?,?)",
             id,
@@ -479,13 +577,15 @@ const server = http.createServer(async (req, res) => {
             0,
           );
           run("insert into stationery values(?,?,?)", id, paper, music);
+          run("insert into lettering values(?,?,?)", id, face, ruled);
           enqueue(db, other, "letter", id);
           return;
         }
         check(l, "信件不存在", 404);
         if (path === "/api/open" || path === "/api/receipt") {
           check(l.author !== uid, "只能对来信操作", 403);
-          run("update letters set opened=1 where id=?", id);
+          // Older rows with opened=1 were private. Only new visits disclose an open.
+          run("update letters set opened=2 where id=? and opened<>2", id);
           if (path === "/api/receipt" && !l.receipt) {
             run(
               "update letters set receipt=? where id=?",

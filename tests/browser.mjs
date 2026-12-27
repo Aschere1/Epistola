@@ -43,10 +43,10 @@ try {
   await p.locator(".seal").waitFor();
   await click("写回信");
   await p.getByLabel("信件正文").fill("这是一段测试回信。\n\n今天天气很好。");
-  await click("山茶");
-  await p.locator("summary").filter({ hasText: "信纸与配乐" }).click();
+  await p.locator(".stationery").getByLabel("山茶", { exact: true }).click();
+
   await click("松间");
-  await p.getByLabel(/随信附上/).check();
+  await p.getByLabel("随信音乐").selectOption("meadow");
   await p.reload();
   assert((await p.getByLabel("信件正文").inputValue()).includes("测试回信"));
   await shot("editor");
@@ -106,15 +106,23 @@ try {
   await p.getByRole("status").waitFor({ state: "hidden", timeout: 6000 });
   await p.setViewportSize({ width: 390, height: 1360 });
   await p.getByRole("button", { name: "打开橄榄手札" }).click();
-  for (const [i, name] of ["橄榄手札", "山茶花笺", "远海来信"].entries()) {
+  for (const [i, name] of [
+    "橄榄手札",
+    "山茶花笺",
+    "远海来信",
+    "星夜观测",
+    "紫藤庭院",
+    "雪松木屋",
+  ].entries()) {
     await click(name);
+    if (i === 3) await click("马善政毛笔");
+    if (i === 4) await click("龙藏手书");
+    if (i === 5) await click("原版宋体");
     await p.waitForTimeout(500);
-    await p
-      .locator(".specimen")
-      .screenshot({
-        style: "nav {visibility:hidden!important}",
-        path: "output/playwright/paper" + i + ".png",
-      });
+    await p.locator(".specimen").screenshot({
+      style: "nav {visibility:hidden!important}",
+      path: "output/playwright/paper" + i + ".png",
+    });
   }
   await click("看长信");
   await click("去横线");
@@ -138,6 +146,23 @@ try {
     pathToFileURL(join(process.cwd(), "output/playwright/proof.html")).href,
   );
   await proof.screenshot({ path: "output/playwright/stationery.png" });
+  await proof.locator("img").evaluateAll((imgs) =>
+    Promise.all(
+      imgs.map((img, i) => {
+        img.src = "paper" + (i + 3) + ".png";
+        img.parentElement.lastChild.nodeValue = [
+          "Nocturne · 星夜观测",
+          "Wisteria · 紫藤庭院",
+          "Alpine · 雪松木屋",
+        ][i];
+        return img.decode();
+      }),
+    ),
+  );
+  await proof.screenshot({
+    path: "output/playwright/second-series.png",
+    fullPage: true,
+  });
   await click("演示 · 切换为林川");
   await p.getByText("演示 · 切换为远舟").waitFor();
   await p.locator("a.friend").click();

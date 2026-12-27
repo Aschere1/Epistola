@@ -66,6 +66,7 @@ for (const name of readdirSync("dist", { recursive: true })) {
     svg: "image/svg+xml",
     woff2: "font/woff2",
     png: "image/png",
+    mp3: "audio/mpeg",
   }[name.split(".").pop()];
   if (typeof type === "string")
     files.set("/" + name.replaceAll("\\", "/"), [
@@ -78,6 +79,20 @@ const cookie = demo
   : origin.startsWith("https:")
     ? "__Host-ep"
     : "ep_local";
+const presence = new Map();
+const csrf = key();
+db.exec(`create table if not exists profiles(uid integer primary key, avatar text, signature text, bio text, mood text, share integer);
+create table if not exists stationery(lid text primary key, paper text, music text);`);
+function profile(id) {
+  const row = get(
+    "select avatar,signature,bio,mood,share from profiles where uid=?",
+    id,
+  ) ?? { avatar: "", signature: "", bio: "", mood: "", share: 0 };
+  return {
+    ...row,
+    online: row.share ? Date.now() - (presence.get(id) || 0) < 100000 : null,
+  };
+}
 let failed = [],
   testAt = {};
 function check(ok, msg = "请检查输入内容", status = 400) {
@@ -103,6 +118,18 @@ const server = http.createServer(async (req, res) => {
     res.end(JSON.stringify(obj));
   };
   try {
+    if (origin.startsWith("https://")) {
+      if (
+        req.headers["x-forwarded-proto"] === "http" ||
+        /"scheme"\s*:\s*"http"/.test(req.headers["cf-visitor"] || "")
+      ) {
+        if (req.method !== "GET" && req.method !== "HEAD")
+          return json({ error: "请用 HTTPS 重新打开网站" }, 403);
+        res.writeHead(308, { Location: origin + req.url });
+        return res.end();
+      }
+      res.setHeader("Strict-Transport-Security", "max-age=2592000");
+    }
     const path = req.url.split("?")[0];
     if (!path.startsWith("/api/")) {
       const file = files.get(path === "/" ? "/index.html" : path);
@@ -124,10 +151,18 @@ const server = http.createServer(async (req, res) => {
     );
     if (post) {
       check(
-        req.headers.origin === origin &&
-          req.headers["content-type"] === "application/json",
-        "来源不匹配",
+        (req.headers.origin === origin ||
+          ((!req.headers.origin || req.headers.origin === "null") &&
+            req.headers["x-epistola-request"] === csrf)) &&
+          req.headers["sec-fetch-site"] !== "cross-site",
+        "请从正式 HTTPS 网址重新打开，或关闭浏览器的网页转码后再试",
         403,
+      );
+      check(
+        req.headers["content-type"]?.split(";")[0].trim().toLowerCase() ===
+          "application/json",
+        "请刷新页面后重试",
+        415,
       );
       let chunks = [],
         size = 0;
@@ -242,7 +277,7 @@ const server = http.createServer(async (req, res) => {
       session,
       Date.now(),
     )?.uid;
-    if (!uid && path === "/api/state") return json({ demo });
+    if (!uid && path === "/api/state") return json({ demo, csrf });
     check(uid, "请重新登录", 401);
     if (post && p.actor !== undefined)
       check(p.actor === uid, "账户已切换，请刷新后再试", 409);
@@ -253,15 +288,20 @@ const server = http.createServer(async (req, res) => {
     const other = 3 - uid;
     const available = demo ? ["off"] : channels(uid);
     if (path === "/api/state") {
+      if (req.headers["x-epistola-visible"] === "1" && profile(uid).share)
+        presence.set(uid, Date.now());
       const letters = db
         .prepare(
-          "select l.*, case when author=? then null else l.opened end as seen,m.star,m.alarm from letters l left join marks m on l.id=m.lid and m.uid=? order by created desc,l.rowid desc",
+          "select l.*,s.paper,s.music, case when author=? then null else l.opened end as seen,m.star,m.alarm from letters l left join marks m on l.id=m.lid and m.uid=? left join stationery s on s.lid=l.id order by created desc,l.rowid desc",
         )
         .all(uid, uid);
       for (const l of letters) delete l.opened;
       return json({
         demo,
+        csrf,
         user: u,
+        profile: profile(uid),
+        friend: profile(other),
         partner: get("select name from users where id=?", other).name,
         letters,
         channels: available,
@@ -276,7 +316,24 @@ const server = http.createServer(async (req, res) => {
         ).n,
       });
     }
-    if (path === "/api/dismiss") {
+    if (path === "/api/profile") {
+      const avatar = str(p.avatar, 95000);
+      check(
+        !avatar ||
+          /^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/=]+$/.test(avatar),
+        "请选择有效图片",
+      );
+      run(
+        "insert or replace into profiles values(?,?,?,?,?,?)",
+        uid,
+        avatar,
+        str(p.signature, 64),
+        str(p.bio, 260),
+        str(p.mood, 45),
+        +!!p.share,
+      );
+      if (!p.share) presence.delete(uid);
+    } else if (path === "/api/dismiss") {
       check(Number.isSafeInteger(p.through));
       if (p.lid)
         run(
@@ -322,6 +379,7 @@ const server = http.createServer(async (req, res) => {
       });
       set("", 0);
     } else if (path === "/api/logout") {
+      presence.delete(uid);
       run(
         p.all
           ? "delete from sessions where uid=?"
@@ -359,12 +417,26 @@ const server = http.createServer(async (req, res) => {
       const l = get("select * from letters where id=?", id);
       atomic(db, () => {
         if (path === "/api/send") {
+          const paper = p.paper ?? "classic",
+            music = p.music ?? "";
+          check(
+            ["classic", "lake", "rose", "night", "honey", "blank"].includes(
+              paper,
+            ) && ["", "shore"].includes(music),
+          );
           check(/^[a-f0-9-]{36}$/.test(id) && [0, 1, 2, 3].includes(p.stamp));
           const title = str(p.title, 100) || "无题",
             body = str(p.body, 50000, true),
             pen = str(p.pen, 24) || u.name,
             parent = str(p.parent, 64);
           if (l) {
+            const prev = get("select * from stationery where lid=?", id);
+            check(
+              (prev?.paper ?? "classic") === paper &&
+                (prev?.music ?? "") === music,
+              "寄出的信笺或音乐已不同，请另起一封",
+              409,
+            );
             check(
               l.author === uid &&
                 l.title === title &&
@@ -391,6 +463,7 @@ const server = http.createServer(async (req, res) => {
             "",
             0,
           );
+          run("insert into stationery values(?,?,?)", id, paper, music);
           enqueue(db, other, "letter", id);
           return;
         }

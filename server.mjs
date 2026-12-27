@@ -81,7 +81,8 @@ const cookie = demo
     : "ep_local";
 const presence = new Map();
 const csrf = key();
-db.exec(`create table if not exists profiles(uid integer primary key, avatar text, signature text, bio text, mood text, share integer);
+db.exec(`create table if not exists recent(uid integer primary key,reading text,listening text,thinking text,weather text);
+create table if not exists profiles(uid integer primary key, avatar text, signature text, bio text, mood text, share integer);
 create table if not exists stationery(lid text primary key, paper text, music text);`);
 function profile(id) {
   const row = get(
@@ -90,6 +91,10 @@ function profile(id) {
   ) ?? { avatar: "", signature: "", bio: "", mood: "", share: 0 };
   return {
     ...row,
+    ...(get(
+      "select reading,listening,thinking,weather from recent where uid=?",
+      id,
+    ) ?? {}),
     online: row.share ? Date.now() - (presence.get(id) || 0) < 100000 : null,
   };
 }
@@ -323,15 +328,25 @@ const server = http.createServer(async (req, res) => {
           /^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/=]+$/.test(avatar),
         "请选择有效图片",
       );
-      run(
-        "insert or replace into profiles values(?,?,?,?,?,?)",
-        uid,
-        avatar,
-        str(p.signature, 64),
-        str(p.bio, 260),
-        str(p.mood, 45),
-        +!!p.share,
-      );
+      atomic(db, () => {
+        if (p.reading !== undefined)
+          run(
+            "insert or replace into recent values(?,?,?,?,?)",
+            uid,
+            ...["reading", "listening", "thinking", "weather"].map((k) =>
+              str(p[k] ?? "", 96),
+            ),
+          );
+        run(
+          "insert or replace into profiles values(?,?,?,?,?,?)",
+          uid,
+          avatar,
+          str(p.signature, 64),
+          str(p.bio, 260),
+          str(p.mood, 45),
+          +!!p.share,
+        );
+      });
       if (!p.share) presence.delete(uid);
     } else if (path === "/api/dismiss") {
       check(Number.isSafeInteger(p.through));

@@ -1,0 +1,21 @@
+[Unit]
+Description=Epistola private correspondence
+After=network.target
+[Service]
+User=epistola
+Group=epistola
+WorkingDirectory=/opt/epistola
+EnvironmentFile=/etc/epistola.env
+Environment=DATA_DIR=/var/lib/epistola
+ExecStart=/usr/bin/node server.mjs
+Restart=on-failure
+UMask=0077
+StateDirectory=epistola
+StateDirectoryMode=0700
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+[Install]
+WantedBy=multi-user.target
+

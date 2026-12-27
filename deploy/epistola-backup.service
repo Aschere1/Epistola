@@ -1,0 +1,18 @@
+[Unit]
+Description=Encrypted Epistola snapshot
+[Service]
+Type=oneshot
+User=epistola
+Group=epistola
+WorkingDirectory=/opt/epistola
+EnvironmentFile=/etc/epistola-backup.env
+Environment=DATA_DIR=/var/lib/epistola
+Environment=BACKUP_DIR=/var/lib/epistola/backups
+ExecStart=/usr/bin/node backup.mjs
+UMask=0077
+StateDirectory=epistola
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+

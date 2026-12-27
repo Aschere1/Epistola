@@ -291,7 +291,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, {
         "Content-Type": file[0],
         "Cache-Control":
-          path.startsWith("/assets/") || path.startsWith("/post-v1/")
+          path.startsWith("/assets/") || path.startsWith("/post-v2/")
             ? "public,max-age=31536000,immutable"
             : "no-cache",
       });

@@ -48,6 +48,7 @@ try {
   await p.waitForTimeout(520);
   await p.screenshot({ path: "output/playwright/unseal-mid.png" });
   await p.getByRole("button", { name: "盖回执", exact: true }).waitFor();
+  await shot("desktop-read");
   await click("盖回执");
   await click("寄出回执");
   await p.locator(".seal").waitFor();

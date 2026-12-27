@@ -29,7 +29,7 @@ export function Cover({ n }: { n: number }) {
     <img
       alt={samples[n].title + "信封"}
       className="envelope"
-      src={"/post-v1/" + n + "-cover.webp"}
+      src={"/post-v2/" + n + "-cover.webp"}
     />
   );
 }
@@ -48,7 +48,7 @@ export function EnvelopeRitual({
   const n = stock(letter);
   const page = letter.paper || "classic";
   const wax = resolveWax(letter.paper, letter.wax);
-  const coverUrl = n >= 0 ? "/post-v1/" + n + "-cover.webp" : "";
+  const coverUrl = n >= 0 ? "/post-v2/" + n + "-cover.webp" : "";
   const coverStyle = coverUrl
     ? ({ "--env-cover": `url(${coverUrl})` } as React.CSSProperties)
     : undefined;
@@ -120,7 +120,7 @@ export function Folio({
   const fid = useId();
   const w = [485, 488, 487, 486, 489, 487][n],
     h = n < 3 ? 680 : 687;
-  const url = "/post-v1/" + n + "-sheet.webp";
+  const url = "/post-v2/" + n + "-sheet.webp";
   const part = (y: number, height: number) => (
     <svg viewBox={[0, y, w, height].join(" ")} aria-hidden="true">
       <image href={url} width={w} height={h} />

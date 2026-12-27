@@ -1,4 +1,4 @@
-const CACHE = "epistola-shell-v2";
+const CACHE = "epistola-shell-v3";
 const PRECACHE = [
   "/",
   "/index.html",
@@ -60,7 +60,7 @@ self.addEventListener("fetch", (event) => {
 
   const staticAsset =
     url.pathname.startsWith("/assets/") ||
-    url.pathname.startsWith("/post-v1/") ||
+    url.pathname.startsWith("/post-v2/") ||
     /\.(webp|png|svg|woff2|webmanifest)$/.test(url.pathname);
 
   if (staticAsset) {

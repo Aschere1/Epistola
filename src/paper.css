@@ -56,23 +56,30 @@
   font-family: var(--face), var(--song);
   font-weight: 400;
 }
-:is(.hand-pen, .hand-brush) :is(article, textarea, .pen input) {
-  font-size: 23px;
+.hand-brush :is(article, textarea, .pen input) {
+  font-size: 22px;
 }
-.hand-pen :is(article, textarea) {
-  font-size: 26px;
+.hand-pen :is(article, textarea, .pen input) {
+  font-size: 24px;
 }
 .ink .large,
 .paper article.large {
-  font-size: 28px;
+  font-size: 27px;
 }
 .ink textarea {
   line-height: 2.1;
   display: block;
-  resize: vertical;
+  resize: none;
+  overflow: hidden;
   padding: 0;
-  min-height: 12.6em;
+  min-height: 8.4em;
   font-family: inherit;
+}
+.paper article {
+  min-height: 4.2em;
+}
+.paper textarea {
+  min-height: 8.4em;
 }
 .ink h2,
 .ink .title {
@@ -96,7 +103,276 @@
   background: none;
 }
 .fabric {
-  background: #f1e4ce;
+  background: transparent;
+}
+.worktop {
+  background:
+    radial-gradient(ellipse at top, #fffcf4cc, transparent 70%),
+    linear-gradient(180deg, #f3ede0, #ebe3d3);
+  border: 1px solid #e1d8c5;
+  border-radius: 14px;
+  padding: 28px 5% 24px;
+}
+.night .worktop {
+  background:
+    radial-gradient(ellipse at top, #2a3e3588, transparent 70%),
+    linear-gradient(180deg, #1d2c25, #18251f);
+  border-color: #35473e;
+}
+.studio {
+  background: #f2ece0;
+  color: var(--ink);
+  border: 1px solid var(--fine);
+  border-radius: 14px;
+}
+.night .studio {
+  background: #1d2b25;
+  color: var(--ink);
+}
+.bench {
+  background: #ebe3d3;
+  border-bottom: 1px solid var(--fine);
+}
+.night .bench {
+  background: #17231e;
+}
+.bench button:enabled:hover {
+  color: var(--accent);
+}
+.studio .worktop {
+  border: 0;
+  border-radius: 0;
+}
+.specimen {
+  max-width: 660px;
+  filter: drop-shadow(0 10px 24px #3c2a1624);
+}
+.specimen .ink {
+  margin-top: -8%;
+  margin-bottom: -7%;
+  z-index: 2;
+}
+.sealed {
+  filter: drop-shadow(0 10px 20px #3c2a1630);
+}
+.caption {
+  color: var(--muted);
+}
+
+/* Desktop 2-column Writer's Desk (Reader & Editor) */
+.deskWorkspace,
+.editorWorkspace {
+  width: min(100%, 1060px);
+  margin: 0 auto;
+}
+.readGrid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.readMain {
+  order: 2;
+}
+.readMusicSlot {
+  order: 1;
+}
+.readRail {
+  order: 3;
+}
+.railCard {
+  display: none;
+}
+.readMobileBar {
+  display: flex;
+}
+.editorGrid {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.editorFootBar {
+  margin-top: 16px;
+}
+
+@media (min-width: 1020px) {
+  .readGrid {
+    display: grid;
+    grid-template-columns: 300px minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    column-gap: 32px;
+    row-gap: 14px;
+    align-items: start;
+  }
+  .readMusicSlot {
+    grid-column: 1;
+    grid-row: 1;
+    order: initial;
+  }
+  .readMusicSlot .melody {
+    margin: 0;
+    position: static;
+    box-shadow: none;
+  }
+  .readRail {
+    grid-column: 1;
+    grid-row: 2;
+    order: initial;
+    position: sticky;
+    top: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .readMain {
+    grid-column: 2;
+    grid-row: 1 / span 3;
+    order: initial;
+  }
+  .readMain .worktop {
+    padding: 28px 34px 26px;
+  }
+  .readMain .paper {
+    margin-top: 0;
+  }
+  .readMobileBar {
+    display: none;
+  }
+  .railCard {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    background: var(--paper);
+    border: 1px solid var(--fine);
+    border-radius: 10px;
+    padding: 16px;
+  }
+  .railMetaRow {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .railEnvelopeThumb {
+    width: 72px;
+    min-height: 44px;
+    padding: 0;
+    flex-shrink: 0;
+    border-radius: 5px;
+    overflow: hidden;
+  }
+  .railEnvelopeThumb .mini {
+    max-width: 72px;
+  }
+  .railMetaInfo {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .railMetaInfo strong {
+    font-family: var(--song);
+    font-size: 16px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .railMetaInfo span {
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .railMetaInfo small {
+    font-family: system-ui, "Microsoft YaHei", sans-serif;
+    font-weight: 500;
+    font-size: 12px;
+    letter-spacing: 0;
+    color: var(--accent);
+  }
+  .railModeBtns {
+    display: flex;
+    gap: 8px;
+    padding-top: 10px;
+    border-top: 1px solid var(--fine);
+  }
+  .railModeBtns button {
+    flex: 1;
+    min-height: 36px;
+    font-size: 13px;
+    border: 1px solid var(--fine);
+    border-radius: 6px;
+    padding: 0 8px;
+  }
+  .readActions {
+    margin: 0;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .readActions button:not(.primary) {
+    border: 1px solid var(--fine);
+    background: var(--paper);
+    padding: 0 10px;
+    font-size: 14px;
+  }
+  .readActions .primary {
+    grid-column: 1 / -1;
+    margin-left: 0;
+    width: 100%;
+  }
+  .readRail .panel {
+    margin: 0;
+    padding: 18px;
+  }
+  .readRelated h3 {
+    font-size: 16px;
+    margin: 4px 0 8px;
+  }
+
+  /* Editor 2-column Writer's Studio */
+  .editorGrid {
+    display: grid;
+    grid-template-columns: 340px minmax(0, 1fr);
+    gap: 28px;
+    align-items: start;
+  }
+  .editorRail {
+    position: sticky;
+    top: 18px;
+    max-height: calc(100vh - 36px);
+    overflow-y: auto;
+    padding-right: 4px;
+  }
+  .editorRail .choose {
+    margin-top: 0;
+    background: var(--paper);
+    border: 1px solid var(--fine);
+    border-radius: 10px;
+    padding: 12px 16px;
+  }
+  .editorRail .stockList {
+    gap: 6px;
+    margin: 12px auto;
+  }
+  .editorRail .stockList button {
+    padding: 6px 4px;
+    font-size: 13px;
+  }
+  .editorRail .original {
+    position: static;
+    margin-top: 0;
+    max-height: 36vh;
+  }
+  .editorRail .stationery {
+    margin: 12px 0 4px;
+    gap: 6px;
+  }
+  .editorRail .stationery .stamp {
+    width: 64px;
+  }
+  .editorMain .paper {
+    margin-top: 0;
+  }
+  .editorMain .worktop {
+    padding: 28px 34px 26px;
+  }
 }
 .cloud {
   display: flex;

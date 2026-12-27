@@ -15,6 +15,7 @@ import {
   date,
   dateTimeShort,
   music as musicNames,
+  resolveWax,
   when,
   type Letter,
   type Props,
@@ -22,7 +23,14 @@ import {
 import { Postage } from "./Brand";
 import { Music, type MusicHandle } from "./Music";
 import { PhotoStrip } from "./Photos";
-import { EnvelopeRitual, Sheet, type UnsealPhase } from "./Stationery";
+import {
+  EnvelopeRitual,
+  Sheet,
+  stock,
+  Thumb,
+  type UnsealPhase,
+} from "./Stationery";
+import { WaxSeal } from "./WaxSeal";
 
 function renderBodyWithHighlight(body: string, highlight?: string) {
   if (!highlight) return body;
@@ -87,7 +95,6 @@ export function Reader({
     };
   }, []);
 
-  // Lazy-load historical letter body on demand
   useEffect(() => {
     if (l.bodyLoaded !== false) {
       setLoadingBody(false);
@@ -111,14 +118,12 @@ export function Reader({
     };
   }, [id, l.bodyLoaded]);
 
-  // Scroll to highlighted quote if arriving from excerpts notebook
   useEffect(() => {
     if (phase !== "open" || !highlight || loadingBody) return;
     const el = articleRef.current?.querySelector("mark.excerptMark");
     if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
   }, [phase, highlight, loadingBody]);
 
-  // Retry open acknowledgement on reconnect if user already unsealed this letter
   useEffect(() => {
     if (phase === "sealed" || mine || l.seen) return;
     const mark = () => {
@@ -134,7 +139,6 @@ export function Reader({
 
   function unseal() {
     if (phase !== "sealed") return;
-    // Start audio synchronously inside user click gesture for mobile autoplay
     musicRef.current?.unlockAndPlay();
     if (!mine && !l.seen) void act("open", { id });
     const reduced = window.matchMedia(
@@ -160,315 +164,371 @@ export function Reader({
     setQuoteOpen((prev) => !prev || !!selected);
   }
 
+  function replayEnvelope() {
+    for (const t of timers.current) clearTimeout(t);
+    timers.current = [];
+    setPhase("sealed");
+  }
+
   const related = state.letters.filter(
     (o) => o.id === l.parent || o.parent === id,
   );
-
   const isUnsealing = phase !== "sealed" && phase !== "open";
+  const artIdx = stock(l);
+  const waxId = resolveWax(l.paper, l.wax);
+  const statusLabel =
+    l.author === 0
+      ? "私人试投 · 仅你可见"
+      : l.pendingDelivery
+        ? "待定时投递 · " + dateTimeShort(l.deliverAt || l.created)
+        : mine
+          ? l.receipt
+            ? "已回执"
+            : l.seen
+              ? "对方已拆阅"
+              : "已送达"
+          : "已拆阅 · 盖章回执可选";
 
   return (
-    <div className={"sheet " + (phase === "open" ? "unfolding" : "")}>
-      <div className="toolbar">{controls}</div>
-      {l.music && (
-        <Music
-          ref={musicRef}
-          key={l.id}
-          track={l.music}
-          auto={phase === "open"}
-          hidden={phase !== "open"}
-        />
-      )}
-      {phase !== "open" ? (
-        <section
-          className={"envelopeStage" + (isUnsealing ? " unsealing" : "")}
-        >
-          <div className="envelopeMeta">
-            <small>SEALED LETTER</small>
-            <h2>{l.title || "一封来信"}</h2>
-            <p>
-              来自 {l.pen} · {date(l.created)}
-              {l.music ? " · 附配乐《" + musicNames[l.music] + "》" : ""}
-              {l.photos?.length ? " · 含 " + l.photos.length + " 张插图" : ""}
-            </p>
+    <div className={phase === "open" ? "deskWorkspace unfolding" : "sheet"}>
+      <div className="toolbar readTopBar">{controls}</div>
+
+      <div className={phase === "open" ? "readGrid" : ""}>
+        {l.music && (
+          <div className={phase === "open" ? "readMusicSlot" : ""}>
+            <Music
+              ref={musicRef}
+              key={l.id}
+              track={l.music}
+              auto={phase === "open"}
+              hidden={phase !== "open"}
+            />
           </div>
-          <div className="worktop envelopeDesk">
-            <EnvelopeRitual letter={l} phase={phase} onUnseal={unseal} />
-          </div>
-          <div className="envelopeAction">
-            <button
-              type="button"
-              className="primary"
-              onClick={unseal}
-              disabled={isUnsealing}
-            >
-              <MailOpen />
-              {phase === "crack"
-                ? "启封火漆…"
-                : phase === "flap"
-                  ? "掀开封口…"
-                  : phase === "slide"
-                    ? "抽出信纸…"
-                    : "拆开信封"}
-            </button>
-            <p className="muted">
-              {l.author === 0
-                ? "这是一封仅你可见的试投信，轻触火漆印章或按钮即可体验启封。"
-                : mine || !initialUnread.current
-                  ? "重温这封信的信封与火漆，轻触即可再次启封。"
-                  : "轻触火漆印章或点击按钮拆阅。拆开后，寄信人会看到「已拆阅」。"}
-            </p>
-          </div>
-        </section>
-      ) : (
-        <>
-          {l.pendingDelivery && mine && (
-            <div className="panel pendingBanner">
-              <div>
-                <strong>
-                  <Clock /> 时光信在途中
-                </strong>
-                <p>
-                  将于 {dateTimeShort(l.deliverAt || l.created)} 自动投递给{" "}
-                  {state.partner}，送达前对方完全不可见。
-                </p>
-              </div>
-              <button
-                type="button"
-                disabled={cancelling}
-                onClick={async () => {
-                  if (
-                    !confirm(
-                      "取消这封尚未送达的时光信，并将正文退回本机草稿箱？",
-                    )
-                  )
-                    return;
-                  setCancelling(true);
-                  try {
-                    await onCancelSchedule(l);
-                  } finally {
-                    setCancelling(false);
-                  }
-                }}
-              >
-                <Undo2 />
-                {cancelling ? "正在退回…" : "取消投递并退回草稿"}
-              </button>
-            </div>
-          )}
-          <div className="toolbar">
-            <span>
-              {l.author === 0
-                ? "私人试投 · 仅你可见"
-                : l.pendingDelivery
-                  ? "待定时投递 · " + dateTimeShort(l.deliverAt || l.created)
-                  : mine
-                    ? l.receipt
-                      ? "已回执"
-                      : l.seen
-                        ? "对方已拆阅"
-                        : "已送达"
-                    : "已拆阅 · 盖章回执可选"}
-            </span>
-            <div className="readerViewBtns">
-              <button
-                type="button"
-                onClick={() => {
-                  for (const t of timers.current) clearTimeout(t);
-                  timers.current = [];
-                  setPhase("sealed");
-                }}
-              >
-                <Mail />
-                重看信封
-              </button>
-              <button type="button" onClick={() => Plain(!plain)}>
-                {plain ? "原信样式" : "纯净阅读"}
-              </button>
-            </div>
-          </div>
-          <Sheet
-            letter={
-              plain ? { ...l, paper: "blank", face: "song", ruled: 0 } : l
-            }
+        )}
+
+        {phase !== "open" ? (
+          <section
+            className={"envelopeStage" + (isUnsealing ? " unsealing" : "")}
           >
-            <div className="topline">
-              <span>
-                {mine ? "寄给 " + state.partner : "来自 " + l.pen}
-                <br />
-                {date(l.created)}
-              </span>
-              <Postage n={l.stamp} />
-            </div>
-            <h2>{l.title}</h2>
-            <article ref={articleRef} className={large ? "large" : ""}>
-              {loadingBody
-                ? "正在展开信纸…"
-                : renderBodyWithHighlight(l.body, highlight)}
-            </article>
-            <PhotoStrip photos={l.photos} />
-            <p className="pen">{l.pen}</p>
-            {l.receipt && <div className="seal">{l.receipt}</div>}
-          </Sheet>
-          <div className="tools">
-            <button onClick={() => H(!show)}>
-              <Bookmark fill={l.alarm ? "currentColor" : "none"} />
-              {l.alarm < 0 ? "提醒到期" : l.alarm ? "已夹书签" : "夹书签"}
-            </button>
-            <button
-              type="button"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={openQuoteComposer}
-            >
-              <Quote />
-              收摘录
-            </button>
-            {l.author !== 0 && !mine && !l.receipt && (
-              <button onClick={() => A(!stamp)}>
-                <Stamp />
-                盖回执
-              </button>
-            )}
-            {l.author !== 0 && !l.pendingDelivery && (
-              <button className="primary" onClick={reply}>
-                <Reply />
-                {mine ? "续写" : "写回信"}
-              </button>
-            )}
-          </div>
-          {quoteOpen && (
-            <div className="panel">
-              <h3>收入个人摘录本</h3>
+            <div className="envelopeMeta">
+              <small>SEALED LETTER</small>
+              <h2>{l.title || "一封来信"}</h2>
               <p>
-                在信中划选喜欢的句子再点「收摘录」会自动填入，也可以直接编辑。摘录仅你自己可见。
+                来自 {l.pen} · {date(l.created)}
+                {l.music ? " · 附配乐《" + musicNames[l.music] + "》" : ""}
+                {l.photos?.length ? " · 含 " + l.photos.length + " 张插图" : ""}
               </p>
-              <textarea
-                aria-label="摘录内容"
-                className="excerptInput"
-                placeholder="写下或粘贴想留存的那一句话…"
-                maxLength={400}
-                value={quoteText}
-                onChange={(e) => setQuoteText(e.target.value)}
-              />
-              <input
-                aria-label="摘录随记"
-                placeholder="一句随记或当下心情（选填）"
-                maxLength={120}
-                value={quoteNote}
-                onChange={(e) => setQuoteNote(e.target.value)}
-              />
-              <div className="tools">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setQuoteOpen(false);
-                    setQuoteText("");
-                    setQuoteNote("");
-                  }}
-                >
-                  取消
-                </button>
-                <button
-                  type="button"
-                  className="primary"
-                  disabled={quoteText.trim().length < 2}
-                  onClick={async () => {
-                    if (
-                      await act(
-                        "excerpt",
-                        {
-                          lid: id,
-                          quote: quoteText.trim(),
-                          note: quoteNote.trim(),
-                        },
-                        "已收入摘录本",
-                      )
-                    ) {
-                      setQuoteOpen(false);
-                      setQuoteText("");
-                      setQuoteNote("");
-                    }
-                  }}
-                >
-                  保存摘录
-                </button>
-              </div>
             </div>
-          )}
-          {stamp && !l.receipt && (
-            <div className="panel">
-              <h3>给对方一枚回执</h3>
-              <p>拆阅状态已经自动更新。还想给对方留句话吗？回执只能寄一次。</p>
-              <div className="tools">
-                {["展信甚喜", "收到啦", "我认真看完了", "容我慢慢作答"].map(
-                  (s) => (
-                    <button key={s} onClick={() => T(s)}>
-                      {s}
-                    </button>
-                  ),
+            <div className="worktop envelopeDesk">
+              <EnvelopeRitual letter={l} phase={phase} onUnseal={unseal} />
+            </div>
+            <div className="envelopeAction">
+              <button
+                type="button"
+                className="primary"
+                onClick={unseal}
+                disabled={isUnsealing}
+              >
+                <MailOpen />
+                {phase === "crack"
+                  ? "启封火漆…"
+                  : phase === "flap"
+                    ? "掀开封口…"
+                    : phase === "slide"
+                      ? "抽出信纸…"
+                      : "拆开信封"}
+              </button>
+              <p className="muted">
+                {l.author === 0
+                  ? "这是一封仅你可见的试投信，轻触火漆印章或按钮即可体验启封。"
+                  : mine || !initialUnread.current
+                    ? "重温这封信的信封与火漆，轻触即可再次启封。"
+                    : "轻触火漆印章或点击按钮拆阅。拆开后，寄信人会看到「已拆阅」。"}
+              </p>
+            </div>
+          </section>
+        ) : (
+          <>
+            <aside className="readRail">
+              {l.pendingDelivery && mine && (
+                <div className="panel pendingBanner">
+                  <div>
+                    <strong>
+                      <Clock /> 时光信在途中
+                    </strong>
+                    <p>
+                      将于 {dateTimeShort(l.deliverAt || l.created)} 自动投递给{" "}
+                      {state.partner}，送达前对方完全不可见。
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={cancelling}
+                    onClick={async () => {
+                      if (
+                        !confirm(
+                          "取消这封尚未送达的时光信，并将正文退回本机草稿箱？",
+                        )
+                      )
+                        return;
+                      setCancelling(true);
+                      try {
+                        await onCancelSchedule(l);
+                      } finally {
+                        setCancelling(false);
+                      }
+                    }}
+                  >
+                    <Undo2 />
+                    {cancelling ? "正在退回…" : "取消投递并退回草稿"}
+                  </button>
+                </div>
+              )}
+
+              <div className="railCard">
+                <div className="railMetaRow">
+                  <button
+                    type="button"
+                    className="railEnvelopeThumb"
+                    onClick={replayEnvelope}
+                    title="点击重看 3D 开信封"
+                    aria-label="重看信封封面"
+                  >
+                    {artIdx >= 0 ? (
+                      <Thumb n={artIdx} />
+                    ) : (
+                      <WaxSeal wax={waxId} size={40} />
+                    )}
+                  </button>
+                  <div className="railMetaInfo">
+                    <strong>{l.title || "无题"}</strong>
+                    <span>
+                      {mine ? "寄给 " + state.partner : "来自 " + l.pen} ·{" "}
+                      {date(l.created)}
+                    </span>
+                    <small>{statusLabel}</small>
+                  </div>
+                </div>
+                <div className="railModeBtns">
+                  <button type="button" onClick={replayEnvelope}>
+                    <Mail />
+                    重看信封
+                  </button>
+                  <button type="button" onClick={() => Plain(!plain)}>
+                    {plain ? "原信样式" : "纯净阅读"}
+                  </button>
+                </div>
+              </div>
+
+              <div className="tools readActions">
+                <button onClick={() => H(!show)}>
+                  <Bookmark fill={l.alarm ? "currentColor" : "none"} />
+                  {l.alarm < 0 ? "提醒到期" : l.alarm ? "已夹书签" : "夹书签"}
+                </button>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={openQuoteComposer}
+                >
+                  <Quote />
+                  收摘录
+                </button>
+                {l.author !== 0 && !mine && !l.receipt && (
+                  <button onClick={() => A(!stamp)}>
+                    <Stamp />
+                    盖回执
+                  </button>
+                )}
+                {l.author !== 0 && !l.pendingDelivery && (
+                  <button className="primary" onClick={reply}>
+                    <Reply />
+                    {mine ? "续写" : "写回信"}
+                  </button>
                 )}
               </div>
-              <input
-                aria-label="回执内容"
-                value={text}
-                maxLength={40}
-                onChange={(e) => T(e.target.value)}
-              />
-              <button
-                disabled={!text.trim()}
-                className="primary"
-                onClick={() => act("receipt", { id, text }, "回执已寄出")}
-              >
-                寄出回执
-              </button>
-            </div>
-          )}
-          {show && (
-            <div className="panel">
-              <h3>只提醒自己</h3>
-              <p>
-                {l.alarm ? when(Math.abs(l.alarm)) : "选择一个时间"} ·{" "}
-                {state.user.notify === "off"
-                  ? "通知未开启，到时仅在站内查看。"
-                  : "到时会通过选定的渠道提醒你。"}
-              </p>
-              <input
-                aria-label="提醒时间"
-                type="datetime-local"
-                value={time}
-                onChange={(e) => W(e.target.value)}
-              />
-              <button
-                className="primary"
-                onClick={async () => {
-                  const alarm = new Date(time).getTime();
-                  if (!(alarm > Date.now())) return say("请选择未来的时间");
-                  if (await act("mark", { id, alarm }, "书签已夹好")) H(false);
-                }}
-              >
-                保存书签
-              </button>
-              {!!l.alarm && (
-                <button
-                  onClick={() => act("mark", { id, alarm: 0 }, "已移除书签")}
-                >
-                  移除
-                </button>
+
+              {quoteOpen && (
+                <div className="panel">
+                  <h3>收入个人摘录本</h3>
+                  <p>
+                    在信中划选喜欢的句子再点「收摘录」会自动填入，也可以直接编辑。摘录仅你自己可见。
+                  </p>
+                  <textarea
+                    aria-label="摘录内容"
+                    className="excerptInput"
+                    placeholder="写下或粘贴想留存的那一句话…"
+                    maxLength={400}
+                    value={quoteText}
+                    onChange={(e) => setQuoteText(e.target.value)}
+                  />
+                  <input
+                    aria-label="摘录随记"
+                    placeholder="一句随记或当下心情（选填）"
+                    maxLength={120}
+                    value={quoteNote}
+                    onChange={(e) => setQuoteNote(e.target.value)}
+                  />
+                  <div className="tools">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuoteOpen(false);
+                        setQuoteText("");
+                        setQuoteNote("");
+                      }}
+                    >
+                      取消
+                    </button>
+                    <button
+                      type="button"
+                      className="primary"
+                      disabled={quoteText.trim().length < 2}
+                      onClick={async () => {
+                        if (
+                          await act(
+                            "excerpt",
+                            {
+                              lid: id,
+                              quote: quoteText.trim(),
+                              note: quoteNote.trim(),
+                            },
+                            "已收入摘录本",
+                          )
+                        ) {
+                          setQuoteOpen(false);
+                          setQuoteText("");
+                          setQuoteNote("");
+                        }
+                      }}
+                    >
+                      保存摘录
+                    </button>
+                  </div>
+                </div>
               )}
+
+              {stamp && !l.receipt && (
+                <div className="panel">
+                  <h3>给对方一枚回执</h3>
+                  <p>
+                    拆阅状态已经自动更新。还想给对方留句话吗？回执只能寄一次。
+                  </p>
+                  <div className="tools">
+                    {["展信甚喜", "收到啦", "我认真看完了", "容我慢慢作答"].map(
+                      (s) => (
+                        <button key={s} onClick={() => T(s)}>
+                          {s}
+                        </button>
+                      ),
+                    )}
+                  </div>
+                  <input
+                    aria-label="回执内容"
+                    value={text}
+                    maxLength={40}
+                    onChange={(e) => T(e.target.value)}
+                  />
+                  <button
+                    disabled={!text.trim()}
+                    className="primary"
+                    onClick={() => act("receipt", { id, text }, "回执已寄出")}
+                  >
+                    寄出回执
+                  </button>
+                </div>
+              )}
+
+              {show && (
+                <div className="panel">
+                  <h3>只提醒自己</h3>
+                  <p>
+                    {l.alarm ? when(Math.abs(l.alarm)) : "选择一个时间"} ·{" "}
+                    {state.user.notify === "off"
+                      ? "通知未开启，到时仅在站内查看。"
+                      : "到时会通过选定的渠道提醒你。"}
+                  </p>
+                  <input
+                    aria-label="提醒时间"
+                    type="datetime-local"
+                    value={time}
+                    onChange={(e) => W(e.target.value)}
+                  />
+                  <button
+                    className="primary"
+                    onClick={async () => {
+                      const alarm = new Date(time).getTime();
+                      if (!(alarm > Date.now())) return say("请选择未来的时间");
+                      if (await act("mark", { id, alarm }, "书签已夹好"))
+                        H(false);
+                    }}
+                  >
+                    保存书签
+                  </button>
+                  {!!l.alarm && (
+                    <button
+                      onClick={() =>
+                        act("mark", { id, alarm: 0 }, "已移除书签")
+                      }
+                    >
+                      移除
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {related.length > 0 && (
+                <div className="readRelated">
+                  <h3>相关书信</h3>
+                  {related.map((o) => (
+                    <a className="thread" key={o.id} href={"#read/" + o.id}>
+                      {o.id === l.parent ? "原信" : "后续"} · {o.title}
+                      <ChevronRight />
+                    </a>
+                  ))}
+                </div>
+              )}
+            </aside>
+
+            <div className="readMain">
+              <div className="toolbar readMobileBar">
+                <span>{statusLabel}</span>
+                <div className="readerViewBtns">
+                  <button type="button" onClick={replayEnvelope}>
+                    <Mail />
+                    重看信封
+                  </button>
+                  <button type="button" onClick={() => Plain(!plain)}>
+                    {plain ? "原信样式" : "纯净阅读"}
+                  </button>
+                </div>
+              </div>
+              <Sheet
+                letter={
+                  plain ? { ...l, paper: "blank", face: "song", ruled: 0 } : l
+                }
+              >
+                <div className="topline">
+                  <span>
+                    {mine ? "寄给 " + state.partner : "来自 " + l.pen}
+                    <br />
+                    {date(l.created)}
+                  </span>
+                  <Postage n={l.stamp} />
+                </div>
+                <h2>{l.title}</h2>
+                <article ref={articleRef} className={large ? "large" : ""}>
+                  {loadingBody
+                    ? "正在展开信纸…"
+                    : renderBodyWithHighlight(l.body, highlight)}
+                </article>
+                <PhotoStrip photos={l.photos} />
+                <p className="pen">{l.pen}</p>
+                {l.receipt && <div className="seal">{l.receipt}</div>}
+              </Sheet>
             </div>
-          )}
-          {related.length > 0 && (
-            <>
-              <h3>相关书信</h3>
-              {related.map((o) => (
-                <a className="thread" key={o.id} href={"#read/" + o.id}>
-                  {o.id === l.parent ? "原信" : "后续"} · {o.title}
-                  <ChevronRight />
-                </a>
-              ))}
-            </>
-          )}
-        </>
-      )}
+          </>
+        )}
+      </div>
     </div>
   );
 }
